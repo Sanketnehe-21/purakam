@@ -9,18 +9,34 @@
     "splash": {
       "image": "./assets/logo.jpeg",
       "resizeMode": "contain",
-      "backgroundColor": "#000000"
+      "backgroundColor": "#ffffff"
     },
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.purakam.android"
+      "bundleIdentifier": "com.purakam.android",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Allow Purakam to use your location while the app is open for current location and service matching.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Allow Purakam to access your location when needed for better service delivery.",
+        "NSPhotoLibraryUsageDescription": "Allow Purakam to select images when uploading booking attachments.",
+        "NSCameraUsageDescription": "Allow Purakam to take photos for booking attachments.",
+        "NSUserTrackingUsageDescription": "Allow Purakam to send you notifications and improve your experience."
+      }
     },
     "android": {
       "package": "com.purakam.android",
       "versionCode": 1,
+      "permissions": [
+        "INTERNET",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "POST_NOTIFICATIONS"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/logo.jpeg",
         "backgroundColor": "#000000"
@@ -30,7 +46,7 @@
       "favicon": "./assets/logo.jpeg"
     },
     "extra": {
-      "apiUrl": "http://127.0.0.1:8000"
+      "apiUrl": "https://purakam-backend.onrender.com/api"
     }
   }
 }
