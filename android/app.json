@@ -4,10 +4,10 @@
     "slug": "purakam-android",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/logo.jpeg",
+    "icon": "./assets/logo.png",
     "userInterfaceStyle": "dark",
     "splash": {
-      "image": "./assets/logo.jpeg",
+      "image": "./assets/logo.png",
       "resizeMode": "contain",
       "backgroundColor": "#ffffff"
     },
@@ -38,15 +38,18 @@
         "POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
-        "foregroundImage": "./assets/logo.jpeg",
+        "foregroundImage": "./assets/logo.png",
         "backgroundColor": "#000000"
       }
     },
     "web": {
-      "favicon": "./assets/logo.jpeg"
+      "favicon": "./assets/logo.png"
     },
     "extra": {
-      "apiUrl": "https://purakam-backend.onrender.com/api"
+      "apiUrl": "https://purakam-backend.onrender.com/api",
+      "eas": {
+        "projectId": "a457ba6e-8aa4-4c87-bbd5-fc5e4b381f36"
+      }
     }
   }
 }

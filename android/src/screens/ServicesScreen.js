@@ -1,199 +1,278 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import apiClient from '../services/api';
-import { COLORS, SIZES, SHADOW } from '../theme';
+import React, { useCallback, useEffect, useMemo } from 'react';
+import {
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  TextInput,
+  StyleSheet,
+  ActivityIndicator,
+  RefreshControl,
+  SafeAreaView,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import useServiceStore from '../stores/serviceStore';
+import useAuthStore from '../stores/authStore';
+import { getServiceIcon } from '../utils/icons';
+import { useTheme, SIZES } from '../theme';
+import Shimmer, { ServicesShimmer } from '../components/Shimmer';
 
 export default function ServicesScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
-  const [services, setServices] = useState([]);
-  const [query, setQuery] = useState(route?.params?.searchQuery || '');
-  const [loading, setLoading] = useState(false);
+  const { colors } = useTheme();
+  const styles = getStyles(colors);
 
-  useEffect(() => {
-    fetchServices();
-  }, []);
+  const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const user = useAuthStore((s) => s.user);
 
-  const fetchServices = async () => {
-    setLoading(true);
-    try {
-      const response = await apiClient.get('/services');
-      setServices(response.data || []);
-    } catch (error) {
-      console.log('Fetch services error', error?.message || error);
-    } finally {
-      setLoading(false);
+  const isLoading = useServiceStore((s) => s.isLoading);
+  const partnersLoading = useServiceStore((s) => s.partnersLoading);
+  const error = useServiceStore((s) => s.error);
+  const searchQuery = useServiceStore((s) => s.searchQuery);
+  const selectedCategory = useServiceStore((s) => s.selectedCategory);
+  const partners = useServiceStore((s) => s.partners);
+  const services = useServiceStore((s) => s.services);
+  const fetchServices = useServiceStore((s) => s.fetchServices);
+  const fetchPartners = useServiceStore((s) => s.fetchPartners);
+  const setSearchQuery = useServiceStore((s) => s.setSearchQuery);
+  const setSelectedCategory = useServiceStore((s) => s.setSelectedCategory);
+
+  const filteredPartners = useMemo(() => {
+    let result = [...partners];
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          (p.partner_profile?.bio && p.partner_profile.bio.toLowerCase().includes(q))
+      );
     }
+    // Default sort by rating
+    result.sort((a, b) => (b.partner_profile?.rating || 0) - (a.partner_profile?.rating || 0));
+    return result;
+  }, [partners, searchQuery]);
+
+  const loadData = useCallback(async () => {
+    await fetchServices();
+    await fetchPartners(selectedCategory || route?.params?.category || '');
+  }, [fetchServices, fetchPartners, selectedCategory, route?.params?.category]);
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await loadData();
+    setIsRefreshing(false);
   };
 
-  const filteredServices = useMemo(() => {
-    const lower = query.toLowerCase();
-    return services.filter((service) =>
-      service.name.toLowerCase().includes(lower) ||
-      service.description.toLowerCase().includes(lower),
-    );
-  }, [query, services]);
+  useEffect(() => {
+    if (route?.params?.searchQuery) {
+      setSearchQuery(route.params.searchQuery);
+    }
+    if (route?.params?.category) {
+      setSelectedCategory(route.params.category);
+    }
+    loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route?.params?.searchQuery, route?.params?.category]);
 
   const renderService = ({ item }) => (
-    <TouchableOpacity style={styles.card} onPress={() => navigation.navigate('Booking', { categoryName: item.name, basePrice: item.base_price })}>
-      <View style={styles.cardTop}>
-        <Text style={styles.category}>{item.name}</Text>
-        <Text style={styles.price}>₹{item.base_price}</Text>
-      </View>
-      <Text style={styles.description}>{item.description}</Text>
-      <Text style={styles.cta}>Book now</Text>
+    <TouchableOpacity
+      key={item.id?.toString() || item.name}
+      style={styles.box}
+      activeOpacity={0.7}
+      onPress={() => {
+        if (!user) {
+          navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Login' });
+          return;
+        }
+        if (user.role === 'partner') return;
+        navigation.navigate('Booking', { categoryName: item.name, basePrice: item.base_price });
+      }}
+    >
+      <MaterialCommunityIcons name={getServiceIcon(item.icon_key)} size={32} color={colors.accent} />
+      <Text style={styles.boxLabel}>{item.name}</Text>
     </TouchableOpacity>
   );
 
-  return (
-    <SafeAreaView style={[styles.container, { paddingTop: insets.top }]}> 
+  const renderPartner = ({ item }) => (
+    <View style={styles.partnerRow}>
+      <View style={styles.partnerAvatar}>
+        <MaterialCommunityIcons name="account-tie" size={22} color={colors.textPrimary} />
+      </View>
+      <View style={styles.partnerInfo}>
+        <Text style={styles.partnerName}>{item.name}</Text>
+        <Text style={styles.partnerMeta}>
+          {item.partner_profile?.service_category} · {item.partner_profile?.rating}★ ·{' '}
+          {item.partner_profile?.availability_status ? 'Online' : 'Offline'}
+        </Text>
+      </View>
+      <Text style={styles.partnerRate}>₹{item.partner_profile?.hourly_rate}/hr</Text>
+    </View>
+  );
+
+  const renderHeader = () => (
+    <View>
       <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.title}>Service Categories</Text>
-          <Text style={styles.subtitle}>Choose a service and book a certified professional.</Text>
-        </View>
+        <Text style={styles.title}>Service Categories</Text>
+        <Text style={styles.subtitle}>Choose a service and book a certified professional.</Text>
+      </View>
+
+      <View style={styles.categoriesGrid}>
+        {services.map((item) => renderService({ item }))}
+      </View>
+
+      <View style={styles.footerDivider} />
+
+      <View style={styles.providersHeaderRow}>
+        <Text style={styles.sectionTitle}>Service Providers</Text>
       </View>
 
       <TextInput
-        value={query}
-        onChangeText={setQuery}
-        placeholder="Search Switchboard, Inverter, AC..."
-        placeholderTextColor={COLORS.textMuted}
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        placeholder="Search provider by name..."
+        placeholderTextColor={colors.textMuted}
         style={styles.searchInput}
       />
+    </View>
+  );
 
-      {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.accent} />
+  return (
+    <SafeAreaView style={[styles.safeArea, { paddingTop: insets.top }]}>
+      {error ? (
+        <View style={styles.errorRow}>
+          <MaterialCommunityIcons name="alert-circle-outline" size={18} color={colors.error} />
+          <Text style={styles.errorText}>{error}</Text>
+          <TouchableOpacity onPress={loadData}>
+            <Text style={styles.retryText}>Retry</Text>
+          </TouchableOpacity>
         </View>
+      ) : null}
+
+      {isLoading ? (
+        <ServicesShimmer colors={colors} />
       ) : (
         <FlatList
-          data={filteredServices}
-          keyExtractor={(item) => item.id?.toString() || item.name}
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={<Text style={styles.emptyText}>No services available yet. Please check back later.</Text>}
-          renderItem={renderService}
+          data={filteredPartners}
+          keyExtractor={(item) => item.id?.toString()}
+          contentContainerStyle={[
+            styles.listContent,
+            {
+              paddingHorizontal: SIZES.padding,
+              paddingBottom: Math.max(insets.bottom + 20, SIZES.padding),
+            },
+          ]}
+          ListHeaderComponent={renderHeader}
+          ListEmptyComponent={
+            partnersLoading ? (
+              <View style={{ gap: 14, marginTop: 12 }}>
+                <Shimmer style={{ height: 60, borderRadius: 12 }} colors={colors} />
+                <Shimmer style={{ height: 60, borderRadius: 12 }} colors={colors} />
+              </View>
+            ) : (
+              <Text style={styles.emptyText}>No service providers found.</Text>
+            )
+          }
+          renderItem={renderPartner}
+          refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor={colors.textPrimary} />}
         />
       )}
-
-      <View style={styles.demoCard}>
-        <Text style={styles.demoHeader}>Demo accounts for verification</Text>
-        <View style={styles.demoRow}>
-          <Text style={styles.demoLabel}>Customer</Text>
-          <Text style={styles.demoValue}>customer@purakam.in / customer123</Text>
-        </View>
-        <View style={styles.demoRow}>
-          <Text style={styles.demoLabel}>Electrician (Rajesh)</Text>
-          <Text style={styles.demoValue}>rajesh@purakam.in / partner123</Text>
-        </View>
-        <View style={styles.demoRow}>
-          <Text style={styles.demoLabel}>AC & Appliance (Amit)</Text>
-          <Text style={styles.demoValue}>amit@purakam.in / partner123</Text>
-        </View>
-      </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-    padding: SIZES.padding,
-  },
-  headerRow: {
-    marginBottom: 18,
-  },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 6,
-  },
-  subtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 15,
-  },
-  searchInput: {
-    backgroundColor: COLORS.card,
-    borderRadius: SIZES.radius,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 14,
-    color: COLORS.textPrimary,
-    marginBottom: 16,
-  },
-  card: {
-    backgroundColor: COLORS.card,
-    borderRadius: SIZES.radius,
-    padding: 18,
-    marginBottom: 14,
-    ...SHADOW,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  category: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  price: {
-    fontSize: 16,
-    color: COLORS.accent,
-    fontWeight: '700',
-  },
-  description: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    lineHeight: 22,
-    marginBottom: 12,
-  },
-  cta: {
-    color: COLORS.primary,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  emptyText: {
-    textAlign: 'center',
-    color: COLORS.textMuted,
-    marginTop: 40,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  listContent: {
-    paddingBottom: 24,
-  },
-  demoCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: SIZES.radius,
-    padding: 18,
-    marginTop: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  demoHeader: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginBottom: 12,
-  },
-  demoRow: {
-    marginBottom: 10,
-  },
-  demoLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-    marginBottom: 4,
-  },
-  demoValue: {
-    color: COLORS.textPrimary,
-    fontWeight: '600',
-  },
-});
+const getStyles = (colors) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: colors.background },
+    headerRow: { marginBottom: 18, marginTop: 10 },
+    title: { color: colors.textPrimary, fontSize: 26, fontWeight: '700', marginBottom: 6 },
+    subtitle: { color: colors.textSecondary, fontSize: 15 },
+
+    categoriesGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
+      marginTop: 4,
+    },
+    providersHeaderRow: {
+      marginTop: 4,
+      marginBottom: 6,
+    },
+
+    searchInput: {
+      backgroundColor: colors.surface,
+      borderRadius: 999,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      color: colors.textPrimary,
+      marginBottom: 10,
+      fontSize: 15,
+    },
+
+    gridRow: { justifyContent: 'space-between' },
+    box: {
+      width: '31%',
+      minHeight: 105,
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      marginBottom: 12,
+      justifyContent: 'center',
+      alignItems: 'center',
+      paddingHorizontal: 8,
+      paddingVertical: 12,
+    },
+    boxLabel: {
+      marginTop: 10,
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+
+    emptyText: { textAlign: 'center', color: colors.textMuted, marginTop: 40 },
+    loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+    listContent: { paddingBottom: 24 },
+    partnersSection: { marginBottom: 8 },
+    sectionTitle: { fontSize: 26, fontWeight: '700', color: colors.textPrimary, marginBottom: 8 },
+
+    footerDivider: {
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      marginTop: -6,
+      marginBottom: 10,
+    },
+    partnerList: { borderTopWidth: 1, borderColor: colors.border, marginBottom: 4 },
+    partnerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 14,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+    },
+    partnerAvatar: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginRight: 12,
+    },
+    partnerInfo: { flex: 1 },
+    partnerName: { fontWeight: '700', color: colors.textPrimary, marginBottom: 4 },
+    partnerMeta: { color: colors.textSecondary, fontSize: 12 },
+    partnerRate: { color: colors.textPrimary, fontWeight: '700' },
+
+    errorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      marginBottom: 12,
+      gap: 8,
+      borderTopWidth: 1,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+    },
+    errorText: { color: colors.error, flex: 1, fontSize: 13 },
+    retryText: { color: colors.textPrimary, fontWeight: '700' },
+  });

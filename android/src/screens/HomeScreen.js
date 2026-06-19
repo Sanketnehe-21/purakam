@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   SafeAreaView,
   View,
@@ -8,510 +8,431 @@ import {
   ScrollView,
   TextInput,
   ActivityIndicator,
+  RefreshControl,
 } from 'react-native';
-import { MaterialCommunityIcons, FontAwesome5 } from '@expo/vector-icons';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import apiClient from '../services/api';
-import { COLORS, SIZES, SHADOW } from '../theme';
+import useAuthStore from '../stores/authStore';
+import useServiceStore from '../stores/serviceStore';
+import useBookingStore from '../stores/bookingStore';
+import { computeCustomerStats } from '../utils/bookings';
+import { getServiceIcon } from '../utils/icons';
+import { useTheme, SIZES } from '../theme';
+import { HomeShimmer } from '../components/Shimmer';
 
-const QUICK_ACTIONS = [
-  { id: 'book', label: 'Book service', icon: 'flash', bg: '#fef3c7' },
-  { id: 'schedule', label: 'Schedule', icon: 'calendar-clock', bg: '#dbeafe' },
-  { id: 'offers', label: 'Offers', icon: 'tag-percent', bg: '#dcfce7' },
-  { id: 'support', label: 'Help', icon: 'headset', bg: '#fedae3' },
-];
-
-const FEATURED_PROVIDERS = [
-  { id: '1', name: 'Rajesh Electrician', category: 'Electrician', rating: '4.9', price: '₹199/hr' },
-  { id: '2', name: 'Meera AC Repair', category: 'AC Specialist', rating: '4.8', price: '₹249/hr' },
-  { id: '3', name: 'Vikram Inverter', category: 'Inverter Expert', rating: '4.7', price: '₹229/hr' },
-];
+const WORDS = ['Technician', 'Electrician', 'Plumber', 'Appliance\u00A0expert', 'Battery\u00A0specialist', 'Geyser\u00A0expert'];
 
 export default function HomeScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const [services, setServices] = useState([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(false);
+  const { colors, isDark } = useTheme();
+  const styles = getStyles(colors);
+
+  const user = useAuthStore((s) => s.user);
+  const token = useAuthStore((s) => s.token);
+
+  const services = useServiceStore((s) => s.services);
+  const partners = useServiceStore((s) => s.partners);
+  const searchQuery = useServiceStore((s) => s.searchQuery);
+  const isLoading = useServiceStore((s) => s.isLoading);
+  const partnersLoading = useServiceStore((s) => s.partnersLoading);
+  const error = useServiceStore((s) => s.error);
+  const fetchServices = useServiceStore((s) => s.fetchServices);
+  const fetchPartners = useServiceStore((s) => s.fetchPartners);
+  const setSearchQuery = useServiceStore((s) => s.setSearchQuery);
+
+  const bookings = useBookingStore((s) => s.bookings);
+  const fetchBookings = useBookingStore((s) => s.fetchBookings);
+  const bookingsLoading = useBookingStore((s) => s.isLoading);
+
+  const stats = computeCustomerStats(bookings);
+  const [wordIndex, setWordIndex] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
-    fetchServices();
+    const timer = setInterval(() => {
+      setWordIndex((prev) => (prev + 1) % WORDS.length);
+    }, 3000);
+    return () => clearInterval(timer);
   }, []);
 
-  const fetchServices = async () => {
-    setLoading(true);
-    try {
-      const response = await apiClient.get('/services');
-      setServices(response.data || []);
-    } catch (error) {
-      console.log('Fetch services error', error?.message || error);
-    } finally {
-      setLoading(false);
-    }
+  const loadData = useCallback(async () => {
+    const currentToken = useAuthStore.getState().token;
+    await Promise.all([
+      fetchServices(),
+      fetchPartners(),
+      currentToken ? fetchBookings() : Promise.resolve(),
+    ]);
+  }, [fetchServices, fetchPartners, fetchBookings]);
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    await loadData();
+    setIsRefreshing(false);
   };
 
-  const filteredServices = services.filter((item) =>
-    item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    item.description.toLowerCase().includes(searchQuery.toLowerCase()),
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const filteredServices = services.filter(
+    (item) =>
+      item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      item.description.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
-  const topServices = filteredServices.length ? filteredServices.slice(0, 4) : services.slice(0, 4);
+  const popularServices = [...services]
+    .sort((a, b) => b.base_price - a.base_price)
+    .slice(0, 4);
+  const displayCategories = filteredServices.length
+    ? filteredServices.slice(0, 6)
+    : services.slice(0, 6);
+
+  const greeting = () => {
+    const hour = new Date().getHours();
+    if (hour < 12) return 'Good morning';
+    if (hour < 17) return 'Good afternoon';
+    return 'Good evening';
+  };
+
+  const goToCategory = (item) => {
+    if (!token) {
+      navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Login' });
+      return;
+    }
+    if (user?.role === 'partner') return;
+    navigation.navigate('Booking', {
+      categoryName: item.name,
+      basePrice: item.base_price,
+    });
+  };
+
+  const loading = isLoading || partnersLoading || (token && bookingsLoading);
+  const isInitialLoading = loading;
 
   return (
-    <SafeAreaView style={[styles.safeArea, { paddingTop: insets.top }]}> 
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom + 20, SIZES.padding), flexGrow: 1 }]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
+    <SafeAreaView style={[styles.safeArea, { paddingTop: insets.top }]}>
+      {isInitialLoading ? (
+        <HomeShimmer colors={colors} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(insets.bottom + 20, SIZES.padding) },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor={colors.textPrimary} />}
+        >
         <View style={styles.headerRow}>
           <View style={styles.avatarTitleGroup}>
-            <Text style={styles.smallText}>Good afternoon</Text>
-            <Text style={styles.title}>Need a technician? We got you.</Text>
+            <Text style={styles.smallText}>
+              {greeting()}{user ? `, ${user.name?.split(' ')[0]}` : ''}
+            </Text>
+            <Text style={styles.title}>
+              Need a{' '}
+              <Text style={{ color: '#9ca3af', textDecorationLine: 'underline' }}>{WORDS[wordIndex]}</Text>
+              ? We got you.
+            </Text>
           </View>
-          <TouchableOpacity style={styles.avatarButton} onPress={() => navigation.navigate('Profile')}>
-            <FontAwesome5 name="user-alt" size={20} color={COLORS.primary} />
-          </TouchableOpacity>
         </View>
 
-        <View style={styles.heroCard}>
-          <View style={styles.heroTextBlock}>
-            <Text style={styles.heroTitle}>Fast home service, upfront pricing</Text>
-            <Text style={styles.heroSubtitle}>Book electricians, AC experts, and inverter technicians in just a few taps.</Text>
-            <TouchableOpacity style={styles.heroButton} onPress={() => navigation.navigate('Services')}>
-              <Text style={styles.heroButtonText}>Browse services</Text>
+
+        {error ? (
+          <View style={styles.errorRow}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={18} color={colors.error} />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity onPress={loadData}>
+              <Text style={styles.retryText}>Retry</Text>
             </TouchableOpacity>
           </View>
-          <View style={styles.heroIconWrapper}>
-            <MaterialCommunityIcons name="lightning-bolt" size={32} color={COLORS.accentDark} />
+        ) : null}
+
+        {token && (
+          <View style={styles.statsRow}>
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{stats.total}</Text>
+              <Text style={styles.statLabel}>Total</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{stats.completed}</Text>
+              <Text style={styles.statLabel}>Completed</Text>
+            </View>
+            <View style={styles.statDivider} />
+            <View style={styles.statItem}>
+              <Text style={styles.statNumber}>{stats.active}</Text>
+              <Text style={styles.statLabel}>Active</Text>
+            </View>
           </View>
-        </View>
-
-        <View style={styles.searchRow}>
-          <View style={styles.searchBox}>
-            <MaterialCommunityIcons name="magnify" size={22} color={COLORS.textSecondary} />
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Search services"
-              placeholderTextColor={COLORS.textMuted}
-              style={styles.searchInput}
-            />
-          </View>
-          <TouchableOpacity style={styles.notificationButton} onPress={() => navigation.navigate('MyBookings')}>
-            <MaterialCommunityIcons name="bell-outline" size={24} color={COLORS.primary} />
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Quick actions</Text>
-          <Text style={styles.sectionSubtitle}>Everything you need to book service fast.</Text>
-        </View>
-
-        <View style={styles.quickActionsRow}>
-          {QUICK_ACTIONS.map((action) => (
-            <TouchableOpacity key={action.id} style={[styles.quickAction, { backgroundColor: action.bg }]}>
-              <MaterialCommunityIcons name={action.icon} size={22} color={COLORS.primary} />
-              <Text style={styles.quickActionLabel}>{action.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        <View style={styles.promotionalCard}>
-          <View style={styles.promoBadge}>
-            <Text style={styles.promoBadgeText}>Special deal</Text>
-          </View>
-          <Text style={styles.promoTitle}>Get ₹99 off on your first booking today</Text>
-          <Text style={styles.promoSubtitle}>Limited time offer for new customers across Mumbai.</Text>
-          <TouchableOpacity style={styles.promoAction} onPress={() => navigation.navigate('Services')}>
-            <Text style={styles.promoActionText}>Redeem offer</Text>
-            <MaterialCommunityIcons name="arrow-right" size={18} color="#111827" />
-          </TouchableOpacity>
-        </View>
+        )}
 
         <View style={styles.sectionHeaderAlt}>
-          <Text style={styles.sectionTitle}>Popular categories</Text>
+          <Text style={styles.sectionTitle}>What do you need?</Text>
           <TouchableOpacity onPress={() => navigation.navigate('Services')}>
             <Text style={styles.viewAll}>See all</Text>
           </TouchableOpacity>
         </View>
 
-        {loading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={COLORS.accent} />
-          </View>
+        {displayCategories.length === 0 ? (
+          <Text style={styles.emptyText}>No service categories available yet.</Text>
         ) : (
-          <View style={styles.categoryGrid}>
-            {topServices.map((item) => (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.categoryScroll}
+            contentContainerStyle={styles.categoryRow}
+          >
+            {displayCategories.map((item) => (
               <TouchableOpacity
                 key={item.id}
-                style={styles.categoryCard}
-                onPress={() => navigation.navigate('Booking', { categoryName: item.name, basePrice: item.base_price })}
+                style={styles.categoryItem}
+                onPress={() => goToCategory(item)}
               >
-                <View style={styles.categoryIcon}>
-                  <MaterialCommunityIcons name="wrench" size={20} color={COLORS.accentDark} />
+                <View style={styles.categoryIconTile}>
+                  <MaterialCommunityIcons
+                    name={getServiceIcon(item.icon_key)}
+                    size={26}
+                    color={colors.textPrimary}
+                  />
                 </View>
-                <Text style={styles.categoryName}>{item.name}</Text>
-                <Text style={styles.categoryDescription}>{item.description}</Text>
-                <Text style={styles.categoryPrice}>From ₹{item.base_price}</Text>
+                <Text style={styles.categoryItemName} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={styles.categoryItemPrice}>From ₹{item.base_price}</Text>
               </TouchableOpacity>
             ))}
-          </View>
+          </ScrollView>
+        )}
+
+        {popularServices.length > 0 && (
+          <>
+            <View style={styles.sectionHeaderAlt}>
+              <Text style={styles.sectionTitle}>Featured services</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.horizontalList}
+              contentContainerStyle={{ paddingRight: 4 }}
+            >
+              {popularServices.map((item) => (
+                <TouchableOpacity
+                  key={`featured-${item.id}`}
+                  style={styles.featuredCard}
+                  onPress={() => goToCategory(item)}
+                >
+                  <MaterialCommunityIcons
+                    name={getServiceIcon(item.icon_key)}
+                    size={22}
+                    color={colors.textPrimary}
+                  />
+                  <Text style={styles.featuredName} numberOfLines={1}>{item.name}</Text>
+                  <Text style={styles.featuredPrice}>₹{item.base_price}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </>
         )}
 
         <View style={styles.sectionHeaderAlt}>
-          <Text style={styles.sectionTitle}>Why Purakam?</Text>
-          <TouchableOpacity onPress={() => navigation.navigate('Profile')}>
-            <Text style={styles.viewAll}>Learn more</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.featuresRow}>
-          <View style={styles.featureItem}>
-            <MaterialCommunityIcons name="shield-check" size={20} color={COLORS.accentDark} />
-            <Text style={styles.featureText}>Verified technicians</Text>
-          </View>
-          <View style={styles.featureItem}>
-            <MaterialCommunityIcons name="clock-fast" size={20} color={COLORS.accentDark} />
-            <Text style={styles.featureText}>Fast arrival</Text>
-          </View>
-          <View style={styles.featureItem}>
-            <MaterialCommunityIcons name="wallet" size={20} color={COLORS.accentDark} />
-            <Text style={styles.featureText}>Transparent pricing</Text>
-          </View>
-        </View>
-
-        <View style={styles.sectionHeaderAlt}>
-          <Text style={styles.sectionTitle}>Featured pros</Text>
-          <TouchableOpacity onPress={() => navigation.navigate('Bookings')}>
+          <Text style={styles.sectionTitle}>Recommended providers</Text>
+          <TouchableOpacity onPress={() => navigation.navigate('Services')}>
             <Text style={styles.viewAll}>View all</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={styles.providerList}>
-          {FEATURED_PROVIDERS.map((provider) => (
-            <View key={provider.id} style={styles.providerCard}>
-              <View style={styles.providerAvatar}>
-                <MaterialCommunityIcons name="account-tie" size={26} color={COLORS.primary} />
+        {partners.length === 0 ? (
+          <Text style={styles.emptyText}>No providers available right now.</Text>
+        ) : (
+          <View style={styles.providerList}>
+            {partners.slice(0, 5).map((provider, index) => (
+              <View
+                key={provider.id}
+                style={[
+                  styles.providerRow,
+                  index === Math.min(partners.length, 5) - 1 && styles.providerRowLast,
+                ]}
+              >
+                <View style={styles.providerAvatar}>
+                  <MaterialCommunityIcons name="account-tie" size={24} color={colors.textPrimary} />
+                </View>
+                <View style={styles.providerInfo}>
+                  <Text style={styles.providerName}>{provider.name}</Text>
+                  <Text style={styles.providerMeta}>
+                    {provider.partner_profile?.service_category || 'Service Provider'} ·{' '}
+                    {provider.partner_profile?.rating ?? '—'}★
+                  </Text>
+                </View>
+                <Text style={styles.providerPrice}>
+                  ₹{provider.partner_profile?.hourly_rate ?? '—'}/hr
+                </Text>
               </View>
-              <View style={styles.providerInfo}>
-                <Text style={styles.providerName}>{provider.name}</Text>
-                <Text style={styles.providerMeta}>{provider.category} · {provider.rating}★</Text>
-              </View>
-              <Text style={styles.providerPrice}>{provider.price}</Text>
-            </View>
-          ))}
-        </View>
+            ))}
+          </View>
+        )}
+
+        <TouchableOpacity style={styles.heroButton} onPress={() => navigation.navigate('Services')}>
+          <Text style={styles.heroButtonText}>Browse all services</Text>
+          <MaterialCommunityIcons name="arrow-right" size={18} color={colors.background} />
+        </TouchableOpacity>
       </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: COLORS.background,
-  },
-  content: {
-    paddingHorizontal: SIZES.padding,
-    paddingTop: 16,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 22,
-  },
-  avatarTitleGroup: {
-    flex: 1,
-    marginRight: 8,
-  },
-  smallText: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
-    marginBottom: 4,
-  },
-  title: {
-    color: COLORS.textPrimary,
-    fontSize: 28,
-    fontWeight: '700',
-    lineHeight: 36,
-  },
-  avatarButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: COLORS.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-    ...SHADOW,
-  },
-  heroCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.surface,
-    borderRadius: SIZES.radius,
-    padding: 22,
-    marginBottom: 18,
-    ...SHADOW,
-  },
-  heroTextBlock: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  heroTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 22,
-    fontWeight: '700',
-    marginBottom: 10,
-  },
-  heroSubtitle: {
-    color: COLORS.textSecondary,
-    lineHeight: 22,
-    marginBottom: 16,
-  },
-  heroButton: {
-    backgroundColor: COLORS.accent,
-    paddingVertical: 14,
-    borderRadius: SIZES.radius,
-    alignItems: 'center',
-  },
-  heroButtonText: {
-    color: '#111827',
-    fontWeight: '700',
-  },
-  heroIconWrapper: {
-    width: 72,
-    height: 72,
-    borderRadius: 22,
-    backgroundColor: '#fff7d6',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 18,
-  },
-  searchBox: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderRadius: SIZES.radius,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  searchInput: {
-    marginLeft: 12,
-    flex: 1,
-    color: COLORS.textPrimary,
-    fontSize: 16,
-  },
-  notificationButton: {
-    width: 52,
-    height: 52,
-    marginLeft: 12,
-    borderRadius: 16,
-    backgroundColor: COLORS.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  sectionHeader: {
-    marginBottom: 12,
-  },
-  sectionHeaderAlt: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  sectionTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  sectionSubtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-    marginTop: 4,
-  },
-  viewAll: {
-    color: COLORS.accentDark,
-    fontWeight: '700',
-  },
-  quickActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    marginBottom: 18,
-  },
-  quickAction: {
-    width: '48%',
-    minHeight: 92,
-    borderRadius: SIZES.radius,
-    padding: 16,
-    justifyContent: 'space-between',
-    ...SHADOW,
-  },
-  quickActionLabel: {
-    marginTop: 10,
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-  },
-  promotionalCard: {
-    backgroundColor: COLORS.primary,
-    borderRadius: SIZES.radius,
-    padding: 22,
-    marginBottom: 18,
-    ...SHADOW,
-  },
-  promoBadge: {
-    alignSelf: 'flex-start',
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginBottom: 12,
-  },
-  promoBadgeText: {
-    color: '#fff',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  promoTitle: {
-    color: '#fff',
-    fontSize: 20,
-    fontWeight: '700',
-    marginBottom: 10,
-    lineHeight: 28,
-  },
-  promoSubtitle: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 14,
-    lineHeight: 20,
-    marginBottom: 18,
-  },
-  promoAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.accent,
-    paddingVertical: 14,
-    borderRadius: SIZES.radius,
-  },
-  promoActionText: {
-    color: '#111827',
-    fontWeight: '700',
-    marginRight: 8,
-  },
-  loadingContainer: {
-    height: 160,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 18,
-  },
-  categoryGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    marginBottom: 18,
-  },
-  categoryCard: {
-    width: '48%',
-    backgroundColor: COLORS.card,
-    borderRadius: SIZES.radius,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOW,
-  },
-  categoryIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: '#fef3c7',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  categoryName: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.textPrimary,
-    marginBottom: 8,
-  },
-  categoryDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 18,
-    marginBottom: 12,
-  },
-  categoryPrice: {
-    color: COLORS.accent,
-    fontWeight: '700',
-  },
-  featuresRow: {
-    backgroundColor: COLORS.surface,
-    borderRadius: SIZES.radius,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    marginBottom: 18,
-    ...SHADOW,
-  },
-  featureItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  featureText: {
-    marginLeft: 10,
-    color: COLORS.textSecondary,
-    fontSize: 14,
-  },
-  providerList: {
-    marginBottom: 20,
-  },
-  providerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.card,
-    borderRadius: SIZES.radius,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOW,
-  },
-  providerAvatar: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
-    backgroundColor: COLORS.surface,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 14,
-  },
-  providerInfo: {
-    flex: 1,
-  },
-  providerName: {
-    color: COLORS.textPrimary,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  providerMeta: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-  },
-  providerPrice: {
-    color: COLORS.accentDark,
-    fontWeight: '700',
-  },
-});
+const getStyles = (colors) =>
+  StyleSheet.create({
+    safeArea: { flex: 1, backgroundColor: colors.background },
+    content: { paddingHorizontal: SIZES.padding, paddingTop: 16 },
+
+    headerRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 22,
+    },
+    avatarTitleGroup: { flex: 1, marginRight: 8 },
+    smallText: { color: colors.textSecondary, fontSize: 14, marginBottom: 4 },
+    title: { color: colors.textPrimary, fontSize: 26, fontWeight: '700', lineHeight: 33 },
+    avatarButton: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+
+    searchRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 18 },
+    searchBox: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 999,
+      paddingHorizontal: 16,
+      paddingVertical: 13,
+    },
+    searchInput: { marginLeft: 10, flex: 1, color: colors.textPrimary, fontSize: 15 },
+    notificationButton: {
+      width: 48,
+      height: 48,
+      marginLeft: 10,
+      borderRadius: 24,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+
+    statsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 16,
+      marginBottom: 18,
+      borderTopWidth: 1,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+    },
+    statItem: { flex: 1, alignItems: 'center' },
+    statDivider: { width: 1, height: 28, backgroundColor: colors.border },
+    statNumber: { fontSize: 19, fontWeight: '700', color: colors.textPrimary, marginBottom: 2 },
+    statLabel: { color: colors.textSecondary, fontSize: 12 },
+
+    sectionHeaderAlt: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 14,
+      marginTop: 8,
+    },
+    sectionTitle: { color: colors.textPrimary, fontSize: 19, fontWeight: '700' },
+    viewAll: { color: colors.textSecondary, fontWeight: '600', fontSize: 13 },
+    loadingContainer: { height: 120, justifyContent: 'center', alignItems: 'center', marginBottom: 18 },
+
+    categoryScroll: { marginBottom: 22 },
+    categoryRow: { paddingRight: 8 },
+    categoryItem: { width: 84, marginRight: 18, alignItems: 'center' },
+    categoryIconTile: {
+      width: 64,
+      height: 64,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: 8,
+    },
+    categoryItemName: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.textPrimary,
+      textAlign: 'center',
+    },
+    categoryItemPrice: { fontSize: 11, color: colors.textSecondary, marginTop: 2 },
+
+    horizontalList: { marginBottom: 18 },
+    featuredCard: {
+      backgroundColor: colors.background,
+      borderRadius: SIZES.radius,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 16,
+      marginRight: 12,
+      width: 132,
+    },
+    featuredName: { fontWeight: '700', color: colors.textPrimary, marginTop: 10, marginBottom: 4, fontSize: 13 },
+    featuredPrice: { color: colors.textSecondary, fontWeight: '600', fontSize: 13 },
+
+    providerList: {
+      marginBottom: 20,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+    },
+    providerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 14,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+    },
+    providerRowLast: { borderBottomWidth: 1 },
+    providerAvatar: {
+      width: 48,
+      height: 48,
+      borderRadius: 24,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginRight: 14,
+    },
+    providerInfo: { flex: 1 },
+    providerName: { color: colors.textPrimary, fontWeight: '700', marginBottom: 4 },
+    providerMeta: { color: colors.textSecondary, fontSize: 13 },
+    providerPrice: { color: colors.textPrimary, fontWeight: '700' },
+
+    heroButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.textPrimary,
+      paddingVertical: 16,
+      borderRadius: 999,
+      gap: 8,
+    },
+    heroButtonText: { color: colors.background, fontWeight: '700', fontSize: 15 },
+
+    emptyText: { color: colors.textMuted, textAlign: 'center', marginBottom: 18, lineHeight: 22 },
+    errorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 12,
+      marginBottom: 14,
+      gap: 8,
+      borderBottomWidth: 1,
+      borderColor: colors.border,
+    },
+    errorText: { flex: 1, color: colors.error, fontSize: 13 },
+    retryText: { color: colors.textPrimary, fontWeight: '700' },
+  });
