@@ -1,34 +1,29 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  ActivityIndicator,
   ScrollView,
-  RefreshControl,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import useAuthStore from '../stores/authStore';
 import useUserStore from '../stores/userStore';
-import { useTheme, SIZES } from '../theme';
+import { useTheme, SIZES, SHADOW } from '../theme';
+import { useNotificationStore } from '../stores/notificationStore';
 
 export default function ProfileDetailsScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const styles = getStyles(colors);
 
-  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const user = useAuthStore((s) => s.user);
   const refreshUser = useAuthStore((s) => s.refreshUser);
   const profile = useUserStore((s) => s.profile);
-  const isLoading = useUserStore((s) => s.isLoading);
-  const error = useUserStore((s) => s.error);
   const fetchProfile = useUserStore((s) => s.fetchProfile);
 
   const displayUser = profile || user;
-  const isPartner = displayUser?.role === 'partner';
 
   const loadProfile = async () => {
     const currentUser = useAuthStore.getState().user;
@@ -42,10 +37,23 @@ export default function ProfileDetailsScreen({ navigation }) {
     }
   };
 
-  const handleRefresh = async () => {
-    setIsRefreshing(true);
-    await loadProfile();
-    setIsRefreshing(false);
+  const [deletedAddress, setDeletedAddress] = useState(false);
+  const showToast = useNotificationStore((s) => s.showToast);
+  const showDialog = useNotificationStore((s) => s.showDialog);
+
+  const handleDeleteAddress = () => {
+    showDialog({
+      icon: 'trash',
+      title: 'Delete Address',
+      description: 'Are you sure you want to delete this address? This action cannot be undone.',
+      primaryText: 'Delete',
+      secondaryText: 'Cancel',
+      primaryAccent: '#EF4444',
+      onConfirm: () => {
+        setDeletedAddress(true);
+        showToast('success', 'Address Deleted', 'Your doorstep address has been successfully removed.');
+      },
+    });
   };
 
   useEffect(() => {
@@ -54,9 +62,9 @@ export default function ProfileDetailsScreen({ navigation }) {
 
   if (!user) {
     return (
-      <SafeAreaView style={[styles.container, { paddingTop: insets.top }]} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
         <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>Please login to view profile details.</Text>
+          <Text style={styles.errorText}>Please sign in to view profile details.</Text>
         </View>
       </SafeAreaView>
     );
@@ -64,76 +72,90 @@ export default function ProfileDetailsScreen({ navigation }) {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      {/* Header Row */}
       <View style={styles.headerBar}>
         <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <MaterialCommunityIcons name="arrow-left" size={24} color={colors.textPrimary} />
+          <MaterialCommunityIcons name="arrow-left" size={24} color="#ffffff" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Profile Details</Text>
+        <Text style={styles.headerTitle}>Personal Details</Text>
         <View style={{ width: 40 }} />
       </View>
 
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 24 }]}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor={colors.textPrimary} />
-        }
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
+        showsVerticalScrollIndicator={false}
       >
+        {/* Profile Card Summary */}
         <View style={styles.avatarSection}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>{displayUser?.name?.charAt(0)?.toUpperCase() || 'P'}</Text>
           </View>
-          <View style={styles.nameRow}>
-            <Text style={styles.name}>{displayUser?.name}</Text>
-            {isPartner && (
-              <View style={styles.partnerTag}>
-                <Text style={styles.partnerTagText}>PARTNER</Text>
-              </View>
-            )}
-          </View>
-          <Text style={styles.email}>{displayUser?.email}</Text>
+          <Text style={styles.name}>{displayUser?.name}</Text>
+          <Text style={styles.roleLabel}>{displayUser?.role?.toUpperCase() || 'CLIENT'}</Text>
         </View>
 
-        {error ? (
-          <View style={styles.errorRow}>
-            <MaterialCommunityIcons name="alert-circle-outline" size={18} color={colors.error} />
-            <Text style={styles.errorRowText}>{error}</Text>
-            <TouchableOpacity onPress={loadProfile}>
-              <Text style={styles.retryText}>Retry</Text>
-            </TouchableOpacity>
+        {/* Structured Details Card */}
+        <Text style={styles.sectionTitle}>Contact Information</Text>
+        <View style={styles.detailsCard}>
+          <View style={styles.detailRow}>
+            <MaterialCommunityIcons name="account-outline" size={20} color={colors.textSecondary} />
+            <View style={styles.detailTextContainer}>
+              <Text style={styles.detailLabel}>Full Name</Text>
+              <Text style={styles.detailValue}>{displayUser?.name}</Text>
+            </View>
           </View>
-        ) : null}
-
-        {isLoading && !displayUser ? (
-          <ActivityIndicator size="large" color={colors.textPrimary} style={{ marginTop: 40 }} />
-        ) : (
-          <View style={styles.detailsList}>
-            <View style={styles.detailCard}>
-              <Text style={styles.cardLabel}>Phone Number</Text>
-              <Text style={styles.cardValue}>{displayUser?.phone || '—'}</Text>
+          <View style={styles.detailDivider} />
+          <View style={styles.detailRow}>
+            <MaterialCommunityIcons name="phone-outline" size={20} color={colors.textSecondary} />
+            <View style={styles.detailTextContainer}>
+              <Text style={styles.detailLabel}>Phone Number</Text>
+              <Text style={styles.detailValue}>{displayUser?.phone || '—'}</Text>
             </View>
-
-            <View style={styles.detailCard}>
-              <Text style={styles.cardLabel}>Saved Address</Text>
-              <Text style={styles.cardValue}>{displayUser?.address || 'No address on file'}</Text>
+          </View>
+          <View style={styles.detailDivider} />
+          <View style={styles.detailRow}>
+            <MaterialCommunityIcons name="email-outline" size={20} color={colors.textSecondary} />
+            <View style={styles.detailTextContainer}>
+              <Text style={styles.detailLabel}>Email Address</Text>
+              <Text style={styles.detailValue}>{displayUser?.email}</Text>
             </View>
+          </View>
+        </View>
 
-            {displayUser?.latitude != null && (
-              <View style={styles.detailCard}>
-                <Text style={styles.cardLabel}>GPS Location coordinates</Text>
-                <Text style={styles.cardValue}>
-                  {displayUser.latitude?.toFixed(6)}, {displayUser.longitude?.toFixed(6)}
-                </Text>
+        {/* Saved Address Section */}
+        <Text style={styles.sectionTitle}>Saved Addresses</Text>
+        <View style={styles.addressContainer}>
+          <View style={styles.addressCard}>
+            <View style={styles.addressHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <MaterialCommunityIcons name="home-outline" size={20} color={colors.primary} />
+                <Text style={styles.addressLabel}>Default Address</Text>
               </View>
-            )}
-
-            <View style={styles.detailCard}>
-              <Text style={styles.cardLabel}>Account Role</Text>
-              <Text style={styles.cardValue}>{displayUser?.role || 'customer'}</Text>
+              {displayUser?.address && !deletedAddress ? (
+                <TouchableOpacity onPress={handleDeleteAddress} style={{ padding: 4 }}>
+                  <MaterialCommunityIcons name="trash-can-outline" size={18} color={colors.error} />
+                </TouchableOpacity>
+              ) : null}
             </View>
+            <Text style={styles.addressValue}>
+              {deletedAddress ? 'No doorstep address configured yet.' : (displayUser?.address || 'No doorstep address configured yet.')}
+            </Text>
+          </View>
 
-            <View style={styles.detailCard}>
-              <Text style={styles.cardLabel}>Member Since</Text>
-              <Text style={styles.cardValue}>
+          <TouchableOpacity style={styles.addAddressCard}>
+            <MaterialCommunityIcons name="plus-circle-outline" size={22} color={colors.primary} />
+            <Text style={styles.addAddressText}>Add New Address</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Account Details Panel */}
+        <Text style={styles.sectionTitle}>System Details</Text>
+        <View style={styles.detailsCard}>
+          <View style={styles.detailRow}>
+            <MaterialCommunityIcons name="calendar-month-outline" size={20} color={colors.textSecondary} />
+            <View style={styles.detailTextContainer}>
+              <Text style={styles.detailLabel}>Client Since</Text>
+              <Text style={styles.detailValue}>
                 {displayUser?.created_at
                   ? new Date(displayUser.created_at).toLocaleDateString('en-IN', {
                       year: 'numeric',
@@ -144,7 +166,7 @@ export default function ProfileDetailsScreen({ navigation }) {
               </Text>
             </View>
           </View>
-        )}
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -158,10 +180,8 @@ const getStyles = (colors) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingHorizontal: 16,
-      paddingVertical: 14,
-      borderBottomWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: colors.card,
+      paddingVertical: 16,
+      backgroundColor: colors.background,
     },
     backButton: {
       width: 40,
@@ -172,11 +192,11 @@ const getStyles = (colors) =>
     },
     headerTitle: {
       fontSize: 18,
-      fontWeight: '700',
+      fontWeight: '800',
       color: colors.textPrimary,
     },
     scrollContent: { padding: SIZES.padding },
-    avatarSection: { alignItems: 'center', marginBottom: 24, marginTop: 10 },
+    avatarSection: { alignItems: 'center', marginBottom: 26, marginTop: 10 },
     avatar: {
       width: 96,
       height: 96,
@@ -186,46 +206,97 @@ const getStyles = (colors) =>
       alignItems: 'center',
       marginBottom: 16,
     },
-    avatarText: { color: colors.background, fontSize: 36, fontWeight: '700' },
-    nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    name: { fontSize: 22, fontWeight: '700', color: colors.textPrimary },
-    email: { color: colors.textSecondary, marginTop: 4, fontSize: 14 },
-    partnerTag: { backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 },
-    partnerTagText: { color: '#111827', fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
-    
-    detailsList: { gap: 14 },
-    detailCard: {
-      backgroundColor: colors.card,
-      borderRadius: SIZES.radius,
-      padding: 16,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    cardLabel: {
-      color: colors.textSecondary,
+    avatarText: { color: colors.accentDark, fontSize: 36, fontWeight: '800' },
+    name: { fontSize: 22, fontWeight: '800', color: colors.textPrimary },
+    roleLabel: {
+      color: colors.primary,
+      marginTop: 6,
       fontSize: 11,
+      fontWeight: '800',
+      letterSpacing: 0.8,
+    },
+ 
+    sectionTitle: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      marginBottom: 12,
+      marginTop: 20,
       textTransform: 'uppercase',
-      fontWeight: '700',
-      marginBottom: 6,
       letterSpacing: 0.5,
     },
-    cardValue: { color: colors.textPrimary, fontSize: 15, fontWeight: '600', lineHeight: 22 },
-    
-    errorContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
-    errorText: { color: colors.textSecondary, fontSize: 16, textAlign: 'center' },
-    
-    errorRow: {
+    detailsCard: {
+      backgroundColor: colors.card,
+      borderRadius: 22,
+      paddingHorizontal: 16,
+      ...SHADOW,
+    },
+    detailRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: 12,
-      paddingHorizontal: 16,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: colors.error,
-      backgroundColor: colors.background,
-      marginBottom: 16,
+      paddingVertical: 16,
+      gap: 14,
+    },
+    detailDivider: {
+      height: 1,
+      backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    },
+    detailTextContainer: {
+      flex: 1,
+    },
+    detailLabel: {
+      color: colors.textSecondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    detailValue: {
+      color: colors.textPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+      marginTop: 2,
+    },
+ 
+    addressContainer: {
+      gap: 12,
+    },
+    addressCard: {
+      backgroundColor: colors.card,
+      borderRadius: 22,
+      padding: 16,
+      gap: 10,
+      ...SHADOW,
+    },
+    addressHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
       gap: 8,
     },
-    errorRowText: { color: colors.error, flex: 1, fontSize: 13 },
-    retryText: { color: colors.textPrimary, fontWeight: '700' },
+    addressLabel: {
+      color: colors.textPrimary,
+      fontWeight: '800',
+      fontSize: 14,
+    },
+    addressValue: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    addAddressCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.primary === '#F5F1E8' ? 'rgba(245, 241, 232, 0.08)' : 'rgba(216, 198, 176, 0.15)',
+      borderRadius: 22,
+      padding: 16,
+      gap: 8,
+      marginTop: 4,
+    },
+    addAddressText: {
+      color: colors.primary,
+      fontWeight: '800',
+      fontSize: 14,
+    },
+ 
+    errorContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 },
+    errorText: { color: colors.textSecondary, fontSize: 16, textAlign: 'center' },
   });

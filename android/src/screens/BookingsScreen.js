@@ -1,21 +1,23 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
-  ActivityIndicator,
   TouchableOpacity,
   Alert,
-  RefreshControl,
-  SafeAreaView,
+  Modal,
+  TextInput,
+  ActivityIndicator,
+  ScrollView,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import useAuthStore from '../stores/authStore';
 import useBookingStore from '../stores/bookingStore';
 import { formatStatus, isActiveBooking, isUpcomingBooking, isCompletedBooking, isCancelledBooking } from '../utils/bookings';
-import { useTheme, SIZES } from '../theme';
+import { useTheme, SIZES, SHADOW } from '../theme';
+import { useNotificationStore } from '../stores/notificationStore';
 import { getServiceIcon } from '../utils/icons';
 import { BookingsShimmer } from '../components/Shimmer';
 
@@ -35,49 +37,74 @@ const LIFECYCLE = [
   { key: 'completed', label: 'Completed' },
 ];
 
-const CHAT_SCREEN = 'Chat';
-const TRACK_SCREEN = 'Tracking';
-const REVIEW_SCREEN = 'Review';
-
 function StatusBadge({ status, colors }) {
   const styles = getStyles(colors);
-  const variant = status === 'completed' ? 'completed' : status === 'cancelled' ? 'cancelled' : 'active';
+  const label = formatStatus(status).toUpperCase();
+  const isDone = status === 'completed';
+  const isCxl = status === 'cancelled';
+
   return (
     <View
       style={[
         styles.badge,
-        variant === 'completed' && styles.badgeCompleted,
-        variant === 'cancelled' && styles.badgeCancelled,
+        isDone && styles.badgeSuccess,
+        isCxl && styles.badgeDanger,
       ]}
     >
       <Text
         style={[
           styles.badgeText,
-          variant === 'completed' && styles.badgeTextCompleted,
-          variant === 'cancelled' && styles.badgeTextCancelled,
+          isDone && styles.badgeTextSuccess,
+          isCxl && styles.badgeTextDanger,
         ]}
       >
-        {formatStatus(status).toUpperCase()}
+        {label}
       </Text>
     </View>
   );
 }
 
-function LifecycleBar({ status, colors }) {
+function ProgressTimeline({ status, colors }) {
   const styles = getStyles(colors);
   const currentIndex = LIFECYCLE.findIndex((s) => s.key === status);
-  const fillPct = currentIndex <= 0 ? 0 : (currentIndex / (LIFECYCLE.length - 1)) * 100;
+  
   return (
-    <View style={styles.lifecycle}>
-      <View style={styles.lifecycleTrack} />
-      <View style={[styles.lifecycleTrackFill, { width: `${fillPct}%` }]} />
+    <View style={styles.timeline}>
+      <View style={styles.timelineTrack} />
+      <View
+        style={[
+          styles.timelineTrackFill,
+          { width: `${(Math.max(0, currentIndex) / (LIFECYCLE.length - 1)) * 100}%` },
+        ]}
+      />
       {LIFECYCLE.map((step, index) => {
         const isDone = index < currentIndex;
         const isCurrent = index === currentIndex;
+        const isFuture = index > currentIndex;
+        
+        let iconName = 'circle-outline';
+        let iconSize = 8;
+        if (isDone) {
+          iconName = 'circle';
+          iconSize = 8;
+        } else if (isCurrent) {
+          iconName = 'circle';
+          iconSize = 12;
+        }
+
         return (
-          <View key={step.key} style={styles.lifecycleStep}>
-            <View style={[styles.lifecycleDot, isDone && styles.lifecycleDotDone, isCurrent && styles.lifecycleDotCurrent]} />
-            <Text style={[styles.lifecycleLabel, (isDone || isCurrent) && styles.lifecycleLabelActive]}>
+          <View key={step.key} style={styles.timelineStep}>
+            <MaterialCommunityIcons
+              name={iconName}
+              size={iconSize}
+              color={isDone || isCurrent ? colors.primary : colors.textMuted}
+            />
+            <Text
+              style={[
+                styles.timelineLabel,
+                (isDone || isCurrent) && styles.timelineLabelActive,
+              ]}
+            >
               {step.label}
             </Text>
           </View>
@@ -87,164 +114,145 @@ function LifecycleBar({ status, colors }) {
   );
 }
 
-function MetaRow({ icon, label, value, colors }) {
-  const styles = getStyles(colors);
-  if (!value) return null;
-  return (
-    <View style={styles.metaRow}>
-      <MaterialCommunityIcons name={icon} size={16} color={colors.textSecondary} style={styles.metaIcon} />
-      <Text style={styles.metaText}>
-        <Text style={styles.metaLabel}>{label}: </Text>
-        {value}
-      </Text>
-    </View>
-  );
-}
-
 function ActiveBookingCard({ item, onCancel, navigation, colors }) {
   const styles = getStyles(colors);
   const canCancel = ['requested', 'accepted'].includes(item.status);
+
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <View style={styles.cardHeaderLeft}>
-          <MaterialCommunityIcons name="tag-outline" size={16} color={colors.textPrimary} />
-          <Text style={styles.cardHeaderText}>Booking ID: #SRV{item.id}</Text>
+          <View style={styles.iconCircle}>
+            <MaterialCommunityIcons name={getServiceIcon(item.service_category)} size={20} color={colors.accentDark} />
+          </View>
+          <View>
+            <Text style={styles.cardTitle}>{item.service_category}</Text>
+            <Text style={styles.cardSub}>ID: #SRV{item.id}</Text>
+          </View>
         </View>
         <StatusBadge status={item.status} colors={colors} />
       </View>
 
       <View style={styles.cardBody}>
-        <MetaRow icon={getServiceIcon(item.service_category)} label="Service" value={item.service_category} colors={colors} />
-        <MetaRow icon="calendar-blank-outline" label="Date & Time" value={`${item.booking_date} at ${item.time_slot}`} colors={colors} />
-        <MetaRow icon="map-marker-outline" label="Address" value={item.address} colors={colors} />
+        {/* Date & Location Details */}
+        <View style={styles.detailRow}>
+          <MaterialCommunityIcons name="calendar-clock" size={16} color={colors.textSecondary} />
+          <Text style={styles.detailText}>{item.booking_date} at {item.time_slot}</Text>
+        </View>
+        <View style={styles.detailRow}>
+          <MaterialCommunityIcons name="map-marker-radius-outline" size={16} color={colors.textSecondary} />
+          <Text style={styles.detailText} numberOfLines={1}>{item.address}</Text>
+        </View>
 
-        <View style={styles.dashedDivider} />
+        {/* Progress Timeline Indicator */}
+        <ProgressTimeline status={item.status} colors={colors} />
 
+        {/* Assigned Partner Profile block */}
         {item.partner?.name ? (
-          <View style={styles.partnerBlock}>
-            <View style={styles.partnerLeft}>
-              <View style={styles.partnerAvatar}>
+          <View style={styles.partnerWidget}>
+            <View style={styles.partnerMeta}>
+              <View style={styles.partnerAvatarCircle}>
                 <Text style={styles.partnerAvatarText}>{item.partner.name[0]?.toUpperCase()}</Text>
               </View>
               <View>
-                <Text style={styles.partnerLabel}>Assigned Service Provider</Text>
-                <Text style={styles.partnerName}>
-                  {item.partner.name}{item.partner.phone ? ` (+${item.partner.phone})` : ''}
-                </Text>
+                <Text style={styles.partnerLabel}>ASSIGNED SPECIALIST</Text>
+                <Text style={styles.partnerName}>{item.partner.name}</Text>
               </View>
             </View>
             <View style={styles.partnerActions}>
               <TouchableOpacity
-                style={styles.outlineButton}
-                onPress={() => navigation.navigate(CHAT_SCREEN, { bookingId: item.id, partnerName: item.partner.name })}
+                style={styles.actionBtnCircle}
+                onPress={() => navigation.navigate('Chat', { bookingId: item.id, partnerName: item.partner.name })}
               >
-                <MaterialCommunityIcons name="chat-outline" size={14} color={colors.textPrimary} />
-                <Text style={styles.outlineButtonText}>Chat</Text>
+                <MaterialCommunityIcons name="chat-outline" size={16} color={colors.primary} />
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.solidButton}
-                onPress={() => navigation.navigate(TRACK_SCREEN, {
-                  bookingId: item.id,
-                  partnerName: item.partner.name,
-                  latitude: item.latitude,
-                  longitude: item.longitude,
-                })}
+                style={[styles.actionBtnCircle, { backgroundColor: colors.primary }]}
+                onPress={() => navigation.navigate('Tracking', { bookingId: item.id, partnerName: item.partner.name })}
               >
-                <MaterialCommunityIcons name="map-outline" size={14} color={colors.background} />
-                <Text style={styles.solidButtonText}>Track</Text>
+                <MaterialCommunityIcons name="navigation-variant-outline" size={16} color={colors.accentDark} />
               </TouchableOpacity>
             </View>
           </View>
         ) : (
-          <View style={styles.searchingRow}>
-            <ActivityIndicator size="small" color={colors.textPrimary} />
-            <View style={{ marginLeft: 12, flex: 1 }}>
-              <Text style={styles.searchingTitle}>Broadcasting request to certified professionals…</Text>
-              <Text style={styles.searchingSubtitle}>First available partner in this category will accept the job.</Text>
+          <View style={styles.broadcastingWidget}>
+            <View style={styles.broadcastingPulse} />
+            <Text style={styles.broadcastingText}>Broadcasting request to nearby professionals...</Text>
+          </View>
+        )}
+
+        {/* Active Verification OTP Section */}
+        {item.otp && item.partner?.name && (
+          <View style={styles.otpBanner}>
+            <View>
+              <Text style={styles.otpTitle}>Work Start OTP</Text>
+              <Text style={styles.otpHelp}>Share with partner at doorstep</Text>
+            </View>
+            <View style={styles.otpBox}>
+              <Text style={styles.otpDigits}>{item.otp}</Text>
             </View>
           </View>
         )}
 
-        {item.otp && item.partner?.name ? (
-          <View style={styles.otpRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
-              <MaterialCommunityIcons name="shield-check-outline" size={16} color={colors.textPrimary} />
-              <Text style={styles.otpLabel}>Share this OTP with partner to start work:</Text>
-            </View>
-            <View style={styles.otpBox}>
-              <Text style={styles.otpValue}>{item.otp}</Text>
-            </View>
-          </View>
-        ) : null}
-
-        <View style={styles.priceCancelRow}>
+        {/* Price & Cancellation actions */}
+        <View style={styles.cardFooter}>
           <View>
-            <Text style={styles.priceLabel}>
-              Grand Total{item.payment_method ? ` (via ${item.payment_method})` : ''}
-            </Text>
-            <Text style={styles.priceValue}>₹{Math.round(item.price)}</Text>
+            <Text style={styles.footerLabel}>TOTAL AMOUNT</Text>
+            <Text style={styles.footerValue}>₹{Math.round(item.price)}</Text>
           </View>
           {canCancel && (
-            <TouchableOpacity style={styles.cancelButton} onPress={() => onCancel(item.id)}>
-              <MaterialCommunityIcons name="trash-can-outline" size={14} color={colors.error} />
-              <Text style={styles.cancelText}>Cancel Booking</Text>
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => onCancel(item.id)}>
+              <MaterialCommunityIcons name="close-circle-outline" size={16} color={colors.error} />
+              <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
           )}
         </View>
-      </View>
-
-      <View style={styles.cardFooter}>
-        <LifecycleBar status={item.status} colors={colors} />
       </View>
     </View>
   );
 }
 
-function PastBookingCard({ item, navigation, colors }) {
+function PastBookingCard({ item, navigation, colors, onRateJob }) {
   const styles = getStyles(colors);
+  const isCxl = item.status === 'cancelled';
+
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <View style={styles.cardHeaderLeft}>
-          <MaterialCommunityIcons name="tag-outline" size={16} color={colors.textPrimary} />
-          <Text style={styles.cardHeaderText}>Booking ID: #SRV{item.id}</Text>
+          <View style={[styles.iconCircle, { backgroundColor: colors.surface }]}>
+            <MaterialCommunityIcons name={getServiceIcon(item.service_category)} size={18} color={colors.textSecondary} />
+          </View>
+          <View>
+            <Text style={styles.cardTitle}>{item.service_category}</Text>
+            <Text style={styles.cardSub}>ID: #SRV{item.id} · {item.booking_date}</Text>
+          </View>
         </View>
         <StatusBadge status={item.status} colors={colors} />
       </View>
 
       <View style={styles.cardBody}>
-        <MetaRow icon={getServiceIcon(item.service_category)} label="Service" value={item.service_category} colors={colors} />
-        <MetaRow icon="calendar-blank-outline" label="Date & Time" value={`${item.booking_date} at ${item.time_slot}`} colors={colors} />
-        <MetaRow icon="map-marker-outline" label="Address" value={item.address} colors={colors} />
-        {item.partner?.name ? (
-          <MetaRow icon="account-tie-outline" label="Provider" value={`${item.partner.name}${item.partner.phone ? ` (+${item.partner.phone})` : ''}`} colors={colors} />
-        ) : null}
-
-        <View style={styles.priceReviewRow}>
+        <View style={styles.footerRow}>
           <View>
-            <Text style={styles.priceLabel}>
-              Grand Total{item.payment_method ? ` (via ${item.payment_method})` : ''}
-            </Text>
-            <Text style={styles.priceValue}>₹{Math.round(item.price)}</Text>
+            <Text style={styles.footerLabel}>GRAND TOTAL</Text>
+            <Text style={styles.footerValue}>₹{Math.round(item.price)}</Text>
           </View>
-
-          {item.status === 'completed' ? (
+          
+          {!isCxl && (
             item.review ? (
-              <View style={styles.reviewBox}>
-                <Text style={styles.reviewStars}>{'★'.repeat(item.review.rating)}</Text>
-                {item.review.comment ? <Text style={styles.reviewComment}>"{item.review.comment}"</Text> : null}
+              <View style={styles.ratingOverview}>
+                <Text style={styles.stars}>{'★'.repeat(item.review.rating)}</Text>
               </View>
             ) : (
               <TouchableOpacity
-                style={styles.solidButton}
-                onPress={() => navigation.navigate(REVIEW_SCREEN, { bookingId: item.id })}
+                style={styles.reviewBtn}
+                onPress={() => onRateJob(item)}
               >
-                <MaterialCommunityIcons name="star-outline" size={14} color={colors.background} />
-                <Text style={styles.solidButtonText}>Rate & Review</Text>
+                <MaterialCommunityIcons name="star-outline" size={14} color={colors.accentDark} />
+                <Text style={styles.reviewBtnText}>Rate Job</Text>
               </TouchableOpacity>
             )
-          ) : null}
+          )}
         </View>
       </View>
     </View>
@@ -256,7 +264,6 @@ export default function BookingsScreen({ navigation }) {
   const { colors } = useTheme();
   const styles = getStyles(colors);
 
-  const [isRefreshing, setIsRefreshing] = React.useState(false);
   const token = useAuthStore((s) => s.token);
   const isLoading = useBookingStore((s) => s.isLoading);
   const error = useBookingStore((s) => s.error);
@@ -265,6 +272,54 @@ export default function BookingsScreen({ navigation }) {
   const fetchBookings = useBookingStore((s) => s.fetchBookings);
   const setActiveFilter = useBookingStore((s) => s.setActiveFilter);
   const cancelBooking = useBookingStore((s) => s.cancelBooking);
+
+  const showToast = useNotificationStore((s) => s.showToast);
+  const showDialog = useNotificationStore((s) => s.showDialog);
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Rating bottom sheet states
+  const [ratingBooking, setRatingBooking] = useState(null);
+  const [ratingValue, setRatingValue] = useState(0);
+  const [ratingComment, setRatingComment] = useState('');
+  const [selectedTags, setSelectedTags] = useState([]);
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+
+  const COMPLIMENT_TAGS = ['On Time', 'Clean Work', 'Professional', 'Polite', 'Good Value', 'Helpful'];
+
+  const handleOpenRatingTray = (booking) => {
+    setRatingBooking(booking);
+    setRatingValue(5); // Default to 5 stars
+    setRatingComment('');
+    setSelectedTags([]);
+  };
+
+  const handleToggleTag = (tag) => {
+    if (selectedTags.includes(tag)) {
+      setSelectedTags(selectedTags.filter((t) => t !== tag));
+    } else {
+      setSelectedTags([...selectedTags, tag]);
+    }
+  };
+
+  const submitReview = useBookingStore((s) => s.submitReview);
+
+  const handleSubmitReview = async () => {
+    if (ratingValue === 0) return;
+    setIsSubmittingReview(true);
+    try {
+      const tagsString = selectedTags.length > 0 ? ` [${selectedTags.join(', ')}]` : '';
+      const finalComment = (ratingComment.trim() + tagsString).trim();
+      await submitReview(ratingBooking.id, ratingValue, finalComment || 'Rated ' + ratingValue + ' stars');
+      setRatingBooking(null);
+      showToast('success', 'Thank You!', 'Your rating has been submitted successfully.');
+    } catch (err) {
+      console.log('Error submitting review:', err);
+      showToast('error', 'Error', 'Failed to submit review. Please try again.');
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
 
   const filteredBookings = bookings.filter((b) => {
     switch (activeFilter) {
@@ -282,7 +337,7 @@ export default function BookingsScreen({ navigation }) {
       try {
         await fetchBookings();
       } catch (err) {
-        console.log('Error loading bookings:', err);
+        console.log('Error load bookings:', err);
       }
     }
   }, [fetchBookings]);
@@ -298,47 +353,40 @@ export default function BookingsScreen({ navigation }) {
   }, [loadBookings]);
 
   const handleCancel = (bookingId) => {
-    Alert.alert('Cancel booking', 'Are you sure you want to cancel this booking?', [
-      { text: 'No', style: 'cancel' },
-      {
-        text: 'Yes, cancel',
-        style: 'destructive',
-        onPress: () => cancelBooking(bookingId),
-      },
-    ]);
+    showDialog({
+      icon: 'warning',
+      title: 'Cancel Booking',
+      description: 'Are you sure you want to cancel this booking?',
+      primaryText: 'Cancel Booking',
+      secondaryText: 'Keep Booking',
+      primaryAccent: colors.primary,
+      onConfirm: () => cancelBooking(bookingId),
+    });
   };
 
   const renderBooking = ({ item }) =>
     isActiveBooking(item) ? (
       <ActiveBookingCard item={item} onCancel={handleCancel} navigation={navigation} colors={colors} />
     ) : (
-      <PastBookingCard item={item} navigation={navigation} colors={colors} />
+      <PastBookingCard item={item} navigation={navigation} colors={colors} onRateJob={handleOpenRatingTray} />
     );
 
   if (!token) {
     return (
-      <SafeAreaView style={[styles.container, { paddingTop: insets.top }]}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
         <View style={{ paddingHorizontal: SIZES.padding }}>
           <Text style={styles.header}>My Bookings</Text>
-          <View style={styles.authPromptCard}>
-            <Text style={styles.promptTitle}>Login to view your bookings</Text>
-            <Text style={styles.promptText}>
-              Sign in to see your confirmed requests, upcoming appointments, and service history.
+          <View style={styles.authCard}>
+            <Text style={styles.authTitle}>Login to check bookings</Text>
+            <Text style={styles.authText}>
+              Keep track of schedules, live ETA and chat with partners from here.
             </Text>
-            <View style={styles.promptActions}>
-              <TouchableOpacity
-                style={styles.solidButtonWide}
-                onPress={() => navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Login' })}
-              >
-                <Text style={styles.solidButtonWideText}>Login</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.outlineButtonWide}
-                onPress={() => navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Register' })}
-              >
-                <Text style={styles.outlineButtonWideText}>Register</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={styles.authBtn}
+              onPress={() => navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Login' })}
+            >
+              <Text style={styles.authBtnText}>Sign In</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </SafeAreaView>
@@ -346,7 +394,7 @@ export default function BookingsScreen({ navigation }) {
   }
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: insets.top }]}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={{ paddingHorizontal: SIZES.padding }}>
         <Text style={styles.header}>My Bookings</Text>
 
@@ -365,12 +413,8 @@ export default function BookingsScreen({ navigation }) {
         </View>
 
         {error ? (
-          <View style={styles.errorRow}>
-            <MaterialCommunityIcons name="alert-circle-outline" size={18} color={colors.error} />
+          <View style={styles.errorCard}>
             <Text style={styles.errorText}>{error}</Text>
-            <TouchableOpacity onPress={loadBookings}>
-              <Text style={styles.retryText}>Retry</Text>
-            </TouchableOpacity>
           </View>
         ) : null}
       </View>
@@ -385,20 +429,132 @@ export default function BookingsScreen({ navigation }) {
             styles.list,
             {
               paddingHorizontal: SIZES.padding,
-              paddingBottom: Math.max(insets.bottom + 20, SIZES.padding),
+              paddingBottom: insets.bottom + 130,
             },
           ]}
           ListEmptyComponent={
-            <Text style={styles.emptyText}>
-              No {activeFilter === 'all' ? '' : activeFilter} bookings yet. Book a service from the home screen.
-            </Text>
+            <View style={styles.emptyCard}>
+              <MaterialCommunityIcons name="calendar-remove" size={36} color={colors.textMuted} />
+              <Text style={styles.emptyText}>
+                No bookings matches this filter status.
+              </Text>
+              <TouchableOpacity
+                style={styles.bookCTA}
+                onPress={() => navigation.navigate('Home')}
+              >
+                <Text style={styles.bookCTAText}>Book Service</Text>
+              </TouchableOpacity>
+            </View>
           }
           renderItem={renderBooking}
-          refreshControl={
-            <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} tintColor={colors.textPrimary} />
-          }
         />
       )}
+
+      {/* Rating Bottom Sheet Tray */}
+      <Modal
+        visible={ratingBooking !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRatingBooking(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.modalDismissArea}
+            activeOpacity={1}
+            onPress={() => setRatingBooking(null)}
+          />
+          <View style={styles.trayContainer}>
+            {/* Smooth Indicator line on top */}
+            <View style={styles.dragHandle} />
+
+            <View style={styles.trayHeader}>
+              <Text style={styles.trayTitle}>Rate Service</Text>
+              <TouchableOpacity onPress={() => setRatingBooking(null)} style={styles.closeBtn}>
+                <MaterialCommunityIcons name="close" size={20} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.trayContent}>
+              {/* Partner Details Card */}
+              <View style={styles.ratingPartnerCard}>
+                <View style={styles.ratingIconCircle}>
+                  <MaterialCommunityIcons
+                    name={getServiceIcon(ratingBooking?.service_category)}
+                    size={28}
+                    color={colors.textPrimary}
+                  />
+                </View>
+                <Text style={styles.ratingPartnerName}>{ratingBooking?.service_category}</Text>
+                <Text style={styles.ratingBookingSub}>Booking ID: #SRV{ratingBooking?.id}</Text>
+              </View>
+
+              {/* Interactive Stars Row */}
+              <Text style={styles.starsPrompt}>How was your experience?</Text>
+              <View style={styles.starsRow}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <TouchableOpacity
+                    key={star}
+                    onPress={() => setRatingValue(star)}
+                    activeOpacity={0.7}
+                  >
+                    <MaterialCommunityIcons
+                      name={star <= ratingValue ? 'star' : 'star-outline'}
+                      size={40}
+                      color={star <= ratingValue ? '#F59E0B' : colors.textMuted}
+                    />
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Compliments (Uber-style) */}
+              <Text style={styles.sectionLabel}>What did you like?</Text>
+              <View style={styles.tagsContainer}>
+                {COMPLIMENT_TAGS.map((tag) => {
+                  const isSelected = selectedTags.includes(tag);
+                  return (
+                    <TouchableOpacity
+                      key={tag}
+                      style={[styles.tagChip, isSelected && styles.tagChipActive]}
+                      onPress={() => handleToggleTag(tag)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.tagText, isSelected && styles.tagTextActive]}>
+                        {tag}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {/* Feedback Comment input */}
+              <Text style={styles.sectionLabel}>Additional Feedback</Text>
+              <TextInput
+                style={styles.feedbackInput}
+                placeholder="Tell us what went well or how we can improve..."
+                placeholderTextColor={colors.textMuted}
+                value={ratingComment}
+                onChangeText={setRatingComment}
+                multiline
+                numberOfLines={3}
+              />
+
+              {/* Submit CTA button */}
+              <TouchableOpacity
+                style={[styles.submitBtn, ratingValue === 0 && styles.submitBtnDisabled]}
+                onPress={handleSubmitReview}
+                disabled={ratingValue === 0 || isSubmittingReview}
+                activeOpacity={0.8}
+              >
+                {isSubmittingReview ? (
+                  <ActivityIndicator size="small" color={colors.accentDark} />
+                ) : (
+                  <Text style={styles.submitBtnText}>Submit Rating</Text>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -406,177 +562,367 @@ export default function BookingsScreen({ navigation }) {
 const getStyles = (colors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
-    header: { fontSize: 24, fontWeight: '700', marginBottom: 16, color: colors.textPrimary, marginTop: 10 },
+    header: { fontSize: 28, fontWeight: '800', marginBottom: 18, color: colors.textPrimary, marginTop: 10 },
 
-    filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+    filterRow: { flexDirection: 'row', gap: 6, marginBottom: 20 },
     filterChip: {
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 20,
-      backgroundColor: colors.background,
-      borderWidth: 1,
-      borderColor: colors.border,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 14,
+      backgroundColor: colors.surface,
     },
-    filterChipActive: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
-    filterChipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
-    filterChipTextActive: { color: colors.background },
+    filterChipActive: { backgroundColor: colors.primary },
+    filterChipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
+    filterChipTextActive: { color: colors.accentDark },
 
-    list: { paddingBottom: 24 },
+    list: { gap: 16 },
 
     card: {
-      backgroundColor: colors.background,
-      borderRadius: SIZES.radius,
-      borderWidth: 1,
-      borderColor: colors.border,
-      marginBottom: 16,
+      backgroundColor: colors.card,
+      borderRadius: 24,
       overflow: 'hidden',
+      ...SHADOW,
     },
     cardHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      backgroundColor: colors.surface,
-      paddingVertical: 12,
-      paddingHorizontal: 16,
-      borderBottomWidth: 1,
-      borderColor: colors.border,
+      padding: 16,
     },
-    cardHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-    cardHeaderText: { fontWeight: '700', color: colors.textPrimary, fontSize: 13 },
-    cardBody: { padding: 16 },
-    cardFooter: {
-      backgroundColor: colors.surface,
-      paddingVertical: 16,
-      paddingHorizontal: 16,
-      borderTopWidth: 1,
-      borderColor: colors.border,
+    cardHeaderLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    iconCircle: {
+      width: 40,
+      height: 40,
+      borderRadius: 14,
+      backgroundColor: colors.primary,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
+    cardTitle: { fontWeight: '800', color: colors.textPrimary, fontSize: 15 },
+    cardSub: { color: colors.textSecondary, fontSize: 11, marginTop: 2 },
+    cardBody: { padding: 16, paddingTop: 8 },
 
-    badge: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999, backgroundColor: colors.textPrimary },
-    badgeText: { color: colors.background, fontSize: 11, fontWeight: '700', letterSpacing: 0.5 },
-    badgeCompleted: { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.textPrimary },
-    badgeTextCompleted: { color: colors.textPrimary },
-    badgeCancelled: { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.error },
-    badgeTextCancelled: { color: colors.error },
+    badge: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: colors.primary === '#F5F1E8' ? 'rgba(245, 241, 232, 0.08)' : 'rgba(216, 198, 176, 0.15)' },
+    badgeText: { color: colors.primary, fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+    badgeSuccess: { backgroundColor: 'rgba(34, 197, 94, 0.08)' },
+    badgeTextSuccess: { color: colors.success },
+    badgeDanger: { backgroundColor: 'rgba(239, 68, 68, 0.08)' },
+    badgeTextDanger: { color: colors.error },
 
-    metaRow: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: 8, gap: 8 },
-    metaIcon: { marginTop: 2 },
-    metaText: { color: colors.textSecondary, fontSize: 13, flex: 1, lineHeight: 19 },
-    metaLabel: { fontWeight: '700', color: colors.textPrimary },
+    detailRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 10, gap: 8 },
+    detailText: { color: colors.textSecondary, fontSize: 13, flex: 1 },
 
-    dashedDivider: { borderTopWidth: 1, borderColor: colors.border, borderStyle: 'dashed', marginVertical: 12 },
-
-    partnerBlock: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
-    partnerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    partnerAvatar: {
-      width: 36, height: 36, borderRadius: 18,
-      backgroundColor: colors.surface,
-      justifyContent: 'center', alignItems: 'center',
+    timeline: {
+      flexDirection: 'row',
+      position: 'relative',
+      paddingTop: 12,
+      marginVertical: 14,
     },
-    partnerAvatarText: { fontWeight: '700', color: colors.textPrimary, fontSize: 13 },
-    partnerLabel: { fontSize: 11, color: colors.textMuted },
-    partnerName: { fontWeight: '700', color: colors.textPrimary, fontSize: 13, marginTop: 1 },
-    partnerActions: { flexDirection: 'row', gap: 8 },
-
-    outlineButton: {
-      flexDirection: 'row', alignItems: 'center', gap: 5,
-      paddingHorizontal: 12, paddingVertical: 8,
-      borderRadius: 8, borderWidth: 1, borderColor: colors.border,
-      backgroundColor: colors.background,
+    timelineTrack: {
+      position: 'absolute',
+      top: 18,
+      left: '10%',
+      right: '10%',
+      height: 1.5,
+      backgroundColor: colors.border,
     },
-    outlineButtonText: { color: colors.textPrimary, fontWeight: '700', fontSize: 12 },
-    solidButton: {
-      flexDirection: 'row', alignItems: 'center', gap: 5,
-      paddingHorizontal: 12, paddingVertical: 8,
-      borderRadius: 8, backgroundColor: colors.textPrimary,
+    timelineTrackFill: {
+      position: 'absolute',
+      top: 18,
+      left: '10%',
+      height: 1.5,
+      backgroundColor: colors.primary,
     },
-    solidButtonText: { color: colors.background, fontWeight: '700', fontSize: 12 },
+    timelineStep: { flex: 1, alignItems: 'center', zIndex: 1 },
+    timelineLabel: { fontSize: 9, color: colors.textMuted, marginTop: 6, fontWeight: '600' },
+    timelineLabelActive: { color: colors.primary, fontWeight: '800' },
 
-    searchingRow: {
-      flexDirection: 'row', alignItems: 'center',
-      backgroundColor: colors.surface,
-      borderWidth: 1, borderColor: colors.border,
-      borderRadius: SIZES.radius, padding: 14,
-    },
-    searchingTitle: { color: colors.textPrimary, fontWeight: '600', fontSize: 13 },
-    searchingSubtitle: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
-
-    otpRow: {
+    partnerWidget: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-      borderRadius: SIZES.radius, padding: 12, marginTop: 12, gap: 10,
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 12,
+      marginVertical: 14,
     },
-    otpLabel: { color: colors.textSecondary, fontSize: 12, marginLeft: 6, flexShrink: 1 },
-    otpBox: { backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border, borderRadius: 6, paddingHorizontal: 10, paddingVertical: 4 },
-    otpValue: { fontWeight: '700', fontSize: 16, letterSpacing: 3, color: colors.textPrimary },
+    partnerMeta: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    partnerAvatarCircle: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      backgroundColor: colors.primary,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    partnerAvatarText: { color: colors.accentDark, fontWeight: '800', fontSize: 14 },
+    partnerLabel: { fontSize: 9, color: colors.textSecondary, fontWeight: '700' },
+    partnerName: { fontWeight: '800', color: colors.textPrimary, fontSize: 13, marginTop: 1 },
+    partnerActions: { flexDirection: 'row', gap: 6 },
+    actionBtnCircle: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      backgroundColor: colors.card,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    broadcastingWidget: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+      padding: 14,
+      marginVertical: 14,
+      gap: 10,
+    },
+    broadcastingPulse: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.warning },
+    broadcastingText: { color: colors.textSecondary, fontWeight: '600', fontSize: 12, flex: 1 },
 
-    priceCancelRow: {
-      flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end',
-      marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderColor: colors.border,
+    otpBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.primary === '#F5F1E8' ? 'rgba(245, 241, 232, 0.08)' : 'rgba(216, 198, 176, 0.15)',
+      borderRadius: 18,
+      padding: 12,
+      marginVertical: 10,
     },
-    priceReviewRow: {
-      flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 10,
-      marginTop: 12, paddingTop: 14, borderTopWidth: 1, borderColor: colors.border,
+    otpTitle: { color: colors.textPrimary, fontWeight: '700', fontSize: 13 },
+    otpHelp: { color: colors.textSecondary, fontSize: 11, marginTop: 2 },
+    otpBox: { backgroundColor: colors.surface, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 4 },
+    otpDigits: { fontWeight: '900', fontSize: 15, letterSpacing: 2, color: colors.textPrimary },
+
+    cardFooter: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-end',
+      marginTop: 14,
+      paddingTop: 14,
     },
-    priceLabel: { color: colors.textMuted, fontSize: 11 },
-    priceValue: { color: colors.textPrimary, fontWeight: '700', fontSize: 20, marginTop: 2 },
-    cancelButton: {
-      flexDirection: 'row', alignItems: 'center', gap: 6,
-      paddingHorizontal: 12, paddingVertical: 8,
-      borderRadius: 8, borderWidth: 1, borderColor: colors.error,
-      backgroundColor: colors.background,
+    footerLabel: { color: colors.textSecondary, fontSize: 9, fontWeight: '700', letterSpacing: 0.5 },
+    footerValue: { color: colors.textPrimary, fontWeight: '900', fontSize: 18, marginTop: 2 },
+    cancelBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: 'rgba(239, 68, 68, 0.08)',
     },
     cancelText: { color: colors.error, fontWeight: '700', fontSize: 12 },
 
-    reviewBox: { alignItems: 'flex-end', maxWidth: '60%' },
-    reviewStars: { color: colors.textPrimary, fontWeight: '700', fontSize: 14 },
-    reviewComment: { color: colors.textSecondary, fontSize: 12, marginTop: 4, textAlign: 'right' },
+    footerRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    reviewBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: colors.primary,
+    },
+    reviewBtnText: { color: colors.accentDark, fontWeight: '700', fontSize: 12 },
+    ratingOverview: { alignItems: 'flex-end' },
+    stars: { color: colors.warning, fontWeight: '800', fontSize: 13 },
 
-    lifecycle: { flexDirection: 'row', position: 'relative', paddingTop: 7 },
-    lifecycleTrack: {
-      position: 'absolute', top: 14, left: '10%', right: '10%',
-      height: 2, backgroundColor: colors.border,
+    emptyCard: {
+      backgroundColor: colors.card,
+      borderRadius: 24,
+      padding: 30,
+      alignItems: 'center',
+      marginTop: 20,
     },
-    lifecycleTrackFill: {
-      position: 'absolute', top: 14, left: '10%',
-      height: 2, backgroundColor: colors.textPrimary,
+    emptyText: { color: colors.textMuted, textAlign: 'center', lineHeight: 22, marginTop: 12, fontSize: 14 },
+    bookCTA: {
+      marginTop: 20,
+      backgroundColor: colors.primary,
+      borderRadius: 14,
+      paddingHorizontal: 20,
+      paddingVertical: 12,
     },
-    lifecycleStep: { flex: 1, alignItems: 'center', zIndex: 1 },
-    lifecycleDot: {
-      width: 14, height: 14, borderRadius: 7,
-      backgroundColor: colors.background, borderWidth: 2, borderColor: colors.border,
-    },
-    lifecycleDotDone: { backgroundColor: colors.textPrimary, borderColor: colors.textPrimary },
-    lifecycleDotCurrent: {
-      width: 16, height: 16, borderRadius: 8,
-      backgroundColor: colors.background, borderWidth: 2.5, borderColor: colors.textPrimary,
-    },
-    lifecycleLabel: { fontSize: 10, color: colors.textMuted, marginTop: 6, textAlign: 'center' },
-    lifecycleLabelActive: { color: colors.textPrimary, fontWeight: '700' },
+    bookCTAText: { color: colors.accentDark, fontWeight: '800', fontSize: 14 },
 
-    emptyText: { color: colors.textMuted, textAlign: 'center', marginTop: 80, lineHeight: 22 },
-    loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-    errorRow: {
-      flexDirection: 'row', alignItems: 'center', paddingVertical: 12, marginBottom: 12, gap: 8,
-      borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border,
-    },
-    errorText: { color: colors.error, flex: 1, fontSize: 13 },
-    retryText: { color: colors.textPrimary, fontWeight: '700' },
-
-    authPromptCard: {
-      backgroundColor: colors.background,
-      borderRadius: SIZES.radius,
+    authCard: {
+      backgroundColor: colors.card,
+      borderRadius: 24,
       padding: 24,
+      marginTop: 10,
+    },
+    authTitle: { fontSize: 18, fontWeight: '800', color: colors.textPrimary, marginBottom: 8 },
+    authText: { color: colors.textSecondary, lineHeight: 20, marginBottom: 20, fontSize: 13 },
+    authBtn: { backgroundColor: colors.primary, padding: 14, borderRadius: 14, alignItems: 'center' },
+    authBtnText: { fontWeight: '800', color: colors.accentDark },
+
+    errorCard: {
+      padding: 12,
+      marginBottom: 16,
+      borderRadius: 10,
+      backgroundColor: 'rgba(239, 68, 68, 0.08)',
+    },
+    errorText: { color: colors.error, fontSize: 13, textAlign: 'center' },
+
+    // Rating Bottom Sheet styles
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.6)',
+      justifyContent: 'flex-end',
+    },
+    modalDismissArea: {
+      flex: 1,
+    },
+    trayContainer: {
+      height: '70%',
+      backgroundColor: colors.card,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingHorizontal: 24,
+      paddingTop: 12,
+      paddingBottom: 24,
       borderWidth: 1,
       borderColor: colors.border,
     },
-    promptTitle: { fontSize: 18, fontWeight: '700', color: colors.textPrimary, marginBottom: 10 },
-    promptText: { color: colors.textSecondary, lineHeight: 22, marginBottom: 20 },
-    promptActions: { flexDirection: 'row', gap: 12 },
-    solidButtonWide: { flex: 1, backgroundColor: colors.textPrimary, padding: 14, borderRadius: SIZES.radius, alignItems: 'center' },
-    solidButtonWideText: { fontWeight: '700', color: colors.background },
-    outlineButtonWide: { flex: 1, backgroundColor: colors.background, padding: 14, borderRadius: SIZES.radius, alignItems: 'center', borderWidth: 1, borderColor: colors.border },
-    outlineButtonWideText: { fontWeight: '700', color: colors.textPrimary },
+    dragHandle: {
+      width: 42,
+      height: 5,
+      backgroundColor: colors.border,
+      borderRadius: 3,
+      alignSelf: 'center',
+      marginBottom: 16,
+    },
+    trayHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 20,
+    },
+    trayTitle: {
+      fontSize: 20,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    trayContent: {
+      paddingBottom: 40,
+    },
+    ratingPartnerCard: {
+      backgroundColor: colors.surface,
+      borderRadius: 20,
+      padding: 16,
+      alignItems: 'center',
+      marginBottom: 24,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    ratingIconCircle: {
+      width: 54,
+      height: 54,
+      borderRadius: 18,
+      backgroundColor: colors.card,
+      justifyContent: 'center',
+      alignItems: 'center',
+      marginBottom: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    ratingPartnerName: {
+      fontSize: 16,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      marginBottom: 4,
+    },
+    ratingBookingSub: {
+      fontSize: 12,
+      color: colors.textSecondary,
+    },
+    starsPrompt: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.textSecondary,
+      textAlign: 'center',
+      marginBottom: 14,
+    },
+    starsRow: {
+      flexDirection: 'row',
+      justifyContent: 'center',
+      gap: 12,
+      marginBottom: 28,
+    },
+    sectionLabel: {
+      fontSize: 13,
+      fontWeight: '800',
+      color: colors.textPrimary,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+      marginBottom: 12,
+    },
+    tagsContainer: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginBottom: 24,
+    },
+    tagChip: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 16,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    tagChipActive: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    tagText: {
+      fontSize: 12,
+      color: colors.textSecondary,
+      fontWeight: '600',
+    },
+    tagTextActive: {
+      color: colors.accentDark,
+      fontWeight: '700',
+    },
+    feedbackInput: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 16,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      fontSize: 14,
+      color: colors.textPrimary,
+      height: 80,
+      textAlignVertical: 'top',
+      marginBottom: 28,
+    },
+    submitBtn: {
+      backgroundColor: colors.primary,
+      borderRadius: 16,
+      paddingVertical: 15,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    submitBtnDisabled: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    submitBtnText: {
+      fontSize: 14,
+      fontWeight: '800',
+      color: colors.accentDark,
+    },
   });

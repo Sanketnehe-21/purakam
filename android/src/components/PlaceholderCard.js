@@ -17,9 +17,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     marginBottom: 12,
     shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    shadowOpacity: 0.02,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   title: {
     fontSize: 16,

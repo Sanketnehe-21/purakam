@@ -14,6 +14,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import useAuthStore from '../../stores/authStore';
 import useUserStore from '../../stores/userStore';
 import { useTheme, SIZES, SHADOW } from '../../theme';
+import { useNotificationStore } from '../../stores/notificationStore';
 
 export default function PartnerProfileScreen() {
   const insets = useSafeAreaInsets();
@@ -47,11 +48,18 @@ export default function PartnerProfileScreen() {
     loadProfile();
   }, [loadProfile]);
 
+  const showDialog = useNotificationStore((s) => s.showDialog);
+
   const handleLogout = () => {
-    Alert.alert('Logout', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign Out', style: 'destructive', onPress: () => signOut() },
-    ]);
+    showDialog({
+      icon: 'logout',
+      title: 'Sign Out',
+      description: 'Are you sure you want to sign out?',
+      primaryText: 'Logout',
+      secondaryText: 'Stay Logged In',
+      primaryAccent: colors.error,
+      onConfirm: () => signOut(),
+    });
   };
 
   const maskDocument = (value) => {

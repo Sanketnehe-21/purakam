@@ -7,8 +7,10 @@ import {
   ScrollView,
   StyleSheet,
   Alert,
+  Modal,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import useAuthStore from '../stores/authStore';
 import useBookingStore from '../stores/bookingStore';
@@ -20,17 +22,20 @@ import {
   GST_RATE,
 } from '../constants/booking';
 import { useTheme, SIZES, SHADOW } from '../theme';
+import { useNotificationStore } from '../stores/notificationStore';
 
 export default function BookingScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
-  const { colors, isDark } = useTheme();
-  const styles = getStyles(colors, isDark);
+  const { colors } = useTheme();
+  const styles = getStyles(colors);
 
   const { categoryName, basePrice } = route.params || {};
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   const createBooking = useBookingStore((s) => s.createBooking);
   const isSubmitting = useBookingStore((s) => s.isSubmitting);
+  const showToast = useNotificationStore((s) => s.showToast);
+  const showDialog = useNotificationStore((s) => s.showDialog);
 
   const [step, setStep] = useState(1);
   const [bookingDate, setBookingDate] = useState('');
@@ -42,10 +47,115 @@ export default function BookingScreen({ route, navigation }) {
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [upiId, setUpiId] = useState('');
   const [locating, setLocating] = useState(false);
+  const [showDatePickerTray, setShowDatePickerTray] = useState(false);
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
 
   const base = parseFloat(basePrice) || 0;
   const gstAmount = base * GST_RATE;
   const totalPrice = calculateBookingTotal(base);
+  const MONTH_NAMES = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  const getDaysInMonth = (year, month) => {
+    return new Date(year, month + 1, 0).getDate();
+  };
+
+  const getFirstDayOfMonth = (year, month) => {
+    return new Date(year, month, 1).getDay();
+  };
+
+  const isPastDate = (day) => {
+    const d = new Date(selectedYear, selectedMonth, day);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return d < today;
+  };
+
+  const handleNextMonth = () => {
+    if (selectedMonth === 11) {
+      setSelectedMonth(0);
+      setSelectedYear(selectedYear + 1);
+    } else {
+      setSelectedMonth(selectedMonth + 1);
+    }
+  };
+
+  const handlePrevMonth = () => {
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
+    
+    if (selectedYear > currentYear || (selectedYear === currentYear && selectedMonth > currentMonth)) {
+      if (selectedMonth === 0) {
+        setSelectedMonth(11);
+        setSelectedYear(selectedYear - 1);
+      } else {
+        setSelectedMonth(selectedMonth - 1);
+      }
+    }
+  };
+
+  const handleSelectDay = (day) => {
+    const formattedMonth = String(selectedMonth + 1).padStart(2, '0');
+    const formattedDay = String(day).padStart(2, '0');
+    setBookingDate(`${selectedYear}-${formattedMonth}-${formattedDay}`);
+    setShowDatePickerTray(false);
+  };
+
+  const formatDateDisplay = (dateString) => {
+    if (!dateString) return '';
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return dateString;
+    const options = { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' };
+    return date.toLocaleDateString('en-US', options);
+  };
+
+  const renderCalendarDays = () => {
+    const firstDayIndex = getFirstDayOfMonth(selectedYear, selectedMonth);
+    const daysInMonth = getDaysInMonth(selectedYear, selectedMonth);
+    const dayCells = [];
+
+    // Fill offset cells
+    for (let i = 0; i < firstDayIndex; i++) {
+      dayCells.push(<View key={`empty-${i}`} style={styles.dayCellEmpty} />);
+    }
+
+    // Fill day cells
+    for (let day = 1; day <= daysInMonth; day++) {
+      const isPast = isPastDate(day);
+      const formattedMonth = String(selectedMonth + 1).padStart(2, '0');
+      const formattedDay = String(day).padStart(2, '0');
+      const dateString = `${selectedYear}-${formattedMonth}-${formattedDay}`;
+      const isSelected = bookingDate === dateString;
+
+      dayCells.push(
+        <TouchableOpacity
+          key={`day-${day}`}
+          style={[
+            styles.dayCell,
+            isSelected && styles.dayCellSelected,
+            isPast && styles.dayCellDisabled
+          ]}
+          disabled={isPast}
+          onPress={() => handleSelectDay(day)}
+        >
+          <Text
+            style={[
+              styles.dayCellText,
+              isSelected && styles.dayCellTextSelected,
+              isPast && styles.dayCellTextDisabled
+            ]}
+          >
+            {day}
+          </Text>
+        </TouchableOpacity>
+      );
+    }
+    return dayCells;
+  };
 
   const getCoordinates = async () => {
     try {
@@ -65,7 +175,7 @@ export default function BookingScreen({ route, navigation }) {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permission needed', 'Location permission is required to auto-fill your address.');
+        showToast('warning', 'Permission Needed', 'Location permission is required to auto-fill your address.');
         return;
       }
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -76,7 +186,7 @@ export default function BookingScreen({ route, navigation }) {
       if (place) {
         const parts = [
           place.name,
-          place.street,
+          place.name !== place.street && place.street,
           place.district,
           place.city,
           place.region,
@@ -86,16 +196,24 @@ export default function BookingScreen({ route, navigation }) {
         if (place.postalCode) setPincode(place.postalCode);
       }
     } catch (e) {
-      Alert.alert('Location error', 'Could not retrieve your current location.');
+      showToast('error', 'Location Error', 'Could not retrieve your current location.');
     } finally {
       setLocating(false);
+    }
+  };
+
+  const handleBack = () => {
+    if (step > 1) {
+      setStep(step - 1);
+    } else {
+      navigation.goBack();
     }
   };
 
   const handleContinue = () => {
     if (step === 1) {
       if (!bookingDate || !timeSlot) {
-        Alert.alert('Missing info', 'Please pick a date and time slot to proceed.');
+        showToast('warning', 'Missing Info', 'Please select a date and time slot to continue.');
         return;
       }
       setStep(2);
@@ -103,11 +221,11 @@ export default function BookingScreen({ route, navigation }) {
     }
     if (step === 2) {
       if (!address || address.trim().length < 10 || !areaName || pincode.length !== 6) {
-        Alert.alert('Missing info', 'Please provide a valid address, area, and 6-digit pincode.');
+        showToast('warning', 'Missing Info', 'Please provide doorstep address, area, and 6-digit pincode.');
         return;
       }
       if (!pincode.startsWith('400') && !pincode.startsWith('401') && !pincode.startsWith('421')) {
-        Alert.alert('Invalid pincode', 'Service is only available in Mumbai, Thane, or Navi Mumbai regions.');
+        showToast('error', 'Invalid Region', 'Services are currently active only in Mumbai and metropolitan regions.');
         return;
       }
       setStep(3);
@@ -116,18 +234,19 @@ export default function BookingScreen({ route, navigation }) {
 
   const handleSubmit = async () => {
     if (!token) {
-      Alert.alert('Authentication required', 'Please login before booking.', [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Login',
-          onPress: () => navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Login' }),
-        },
-      ]);
+      showDialog({
+        icon: 'info',
+        title: 'Authentication Required',
+        description: 'Please sign in first before booking.',
+        primaryText: 'Sign In',
+        secondaryText: 'Cancel',
+        onConfirm: () => navigation.getParent()?.getParent()?.navigate('Auth', { screen: 'Login' }),
+      });
       return;
     }
 
     if (paymentMethod === 'UPI' && (!upiId || !upiId.includes('@'))) {
-      Alert.alert('Invalid UPI', 'Please enter a valid UPI ID (e.g. name@paytm).');
+      showToast('warning', 'Invalid UPI ID', 'Please enter a valid UPI payment ID (e.g. name@paytm).');
       return;
     }
 
@@ -142,17 +261,21 @@ export default function BookingScreen({ route, navigation }) {
         address,
         payment_method: paymentMethod,
         pincode,
-        area_name: areaName,
+        area_name: areaName === 'Mumbai Suburban'
+          ? 'Bandra & Western Suburbs'
+          : areaName === 'Mumbai Urban'
+          ? 'Colaba & South Mumbai'
+          : areaName,
         latitude: coords.latitude,
         longitude: coords.longitude,
         partner_id: null,
       });
 
-      Alert.alert('Booking confirmed', 'Your service request has been submitted successfully.');
-      navigation.navigate('MyBookings');
+      showToast('success', 'Booking Created', 'Your booking broadcast has been successfully initiated.');
+      navigation.navigate('Bookings');
     } catch (error) {
       const message = error?.response?.data?.detail || error.message || 'Booking failed';
-      Alert.alert('Booking error', typeof message === 'string' ? message : 'Booking failed');
+      showToast('error', 'Booking Failed', typeof message === 'string' ? message : 'Booking failed');
     }
   };
 
@@ -160,14 +283,19 @@ export default function BookingScreen({ route, navigation }) {
     if (step === 1) {
       return (
         <View>
-          <Text style={styles.sectionLabel}>Choose schedule</Text>
-          <TextInput
-            style={styles.input}
-            value={bookingDate}
-            onChangeText={setBookingDate}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor={colors.textMuted}
-          />
+          <Text style={styles.sectionLabel}>Pick Schedule Date</Text>
+          <TouchableOpacity
+            style={styles.dateSelectorButton}
+            onPress={() => setShowDatePickerTray(true)}
+            activeOpacity={0.8}
+          >
+            <MaterialCommunityIcons name="calendar-month" size={20} color={colors.primary} />
+            <Text style={[styles.dateSelectorText, !bookingDate && styles.dateSelectorPlaceholder]}>
+              {bookingDate ? formatDateDisplay(bookingDate) : 'Select appointment date'}
+            </Text>
+            <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textSecondary} />
+          </TouchableOpacity>
+          <Text style={styles.sectionLabel}>Pick Time Slot</Text>
           <View style={styles.buttonGrid}>
             {TIME_SLOTS.map((slot) => (
               <TouchableOpacity
@@ -191,21 +319,22 @@ export default function BookingScreen({ route, navigation }) {
     if (step === 2) {
       return (
         <View>
-          <Text style={styles.sectionLabel}>Address and details</Text>
+          <Text style={styles.sectionLabel}>Address Details</Text>
           <TouchableOpacity style={styles.locationButton} onPress={handleUseLocation} disabled={locating}>
+            <MaterialCommunityIcons name="gps-fixed" size={16} color={colors.primary} />
             <Text style={styles.locationButtonText}>
-              {locating ? 'Locating...' : 'Use current location'}
+              {locating ? 'Retrieving Address...' : 'Auto-fill Doorstep Location'}
             </Text>
           </TouchableOpacity>
           <TextInput
             style={[styles.input, { height: 100 }]}
             value={address}
             onChangeText={setAddress}
-            placeholder="Full doorstep address"
+            placeholder="Doorstep House No, Building name, Street name"
             placeholderTextColor={colors.textMuted}
             multiline
           />
-          <Text style={styles.fieldHint}>Service area</Text>
+          <Text style={styles.fieldHint}>Select Area Zone</Text>
           <View style={styles.areaGrid}>
             {AREA_OPTIONS.map((area) => (
               <TouchableOpacity
@@ -223,7 +352,7 @@ export default function BookingScreen({ route, navigation }) {
             style={styles.input}
             value={pincode}
             onChangeText={setPincode}
-            placeholder="Pincode (6 digits)"
+            placeholder="Region Postal Pincode (6 digits)"
             keyboardType="numeric"
             maxLength={6}
             placeholderTextColor={colors.textMuted}
@@ -232,12 +361,12 @@ export default function BookingScreen({ route, navigation }) {
             style={[styles.input, { height: 100 }]}
             value={details}
             onChangeText={setDetails}
-            placeholder="Describe the issue (optional)"
+            placeholder="Describe issue details (optional)"
             placeholderTextColor={colors.textMuted}
             multiline
           />
           <View style={styles.stepActions}>
-            <TouchableOpacity style={styles.secondaryButton} onPress={() => setStep(1)}>
+            <TouchableOpacity style={styles.secondaryButton} onPress={handleBack}>
               <Text style={styles.secondaryText}>Back</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.actionButton} onPress={handleContinue}>
@@ -250,56 +379,64 @@ export default function BookingScreen({ route, navigation }) {
 
     return (
       <View>
-        <Text style={styles.sectionLabel}>Review and confirm</Text>
+        <Text style={styles.sectionLabel}>Review Service Request</Text>
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryLabel}>Service</Text>
-          <Text style={styles.summaryValue}>{categoryName}</Text>
-          <Text style={styles.summaryLabel}>Date</Text>
-          <Text style={styles.summaryValue}>
-            {bookingDate} · {timeSlot}
-          </Text>
-          <Text style={styles.summaryLabel}>Location</Text>
-          <Text style={styles.summaryValue}>{address}</Text>
-          <Text style={styles.summaryLabel}>Area</Text>
-          <Text style={styles.summaryValue}>{areaName}</Text>
-          <Text style={styles.summaryLabel}>Pincode</Text>
-          <Text style={styles.summaryValue}>{pincode}</Text>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>SERVICE CATEGORY</Text>
+            <Text style={styles.summaryValue}>{categoryName}</Text>
+          </View>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>APPOINTMENT SCHEDULE</Text>
+            <Text style={styles.summaryValue}>{bookingDate} · {timeSlot}</Text>
+          </View>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>ADDRESS</Text>
+            <Text style={styles.summaryValue}>{address} ({areaName} - {pincode})</Text>
+          </View>
+
+          <View style={styles.invoiceDivider} />
+
           <View style={styles.invoiceRow}>
-            <Text style={styles.invoiceLabel}>Base price</Text>
+            <Text style={styles.invoiceLabel}>Base Rate</Text>
             <Text style={styles.invoiceValue}>₹{base.toFixed(2)}</Text>
           </View>
           <View style={styles.invoiceRow}>
-            <Text style={styles.invoiceLabel}>GST (18%)</Text>
-            <Text style={styles.invoiceValue}>₹{gstAmount.toFixed(2)}</Text>
+            <Text style={styles.invoiceLabel}>GST Taxes (18%)</Text>
+            <Text style={[styles.invoiceValue, { color: colors.error }]}>₹{gstAmount.toFixed(2)}</Text>
           </View>
           <View style={styles.invoiceRow}>
-            <Text style={styles.invoiceLabel}>Platform fee</Text>
+            <Text style={styles.invoiceLabel}>Trust Platform Fee</Text>
             <Text style={styles.invoiceValue}>₹{PLATFORM_FEE.toFixed(2)}</Text>
           </View>
           <View style={[styles.invoiceRow, styles.invoiceTotal]}>
-            <Text style={styles.invoiceTotalLabel}>Total</Text>
-            <Text style={styles.invoiceTotalValue}>₹{totalPrice.toFixed(2)}</Text>
+            <Text style={styles.invoiceTotalLabel}>Grand Total Amount</Text>
+            <Text style={[styles.invoiceTotalValue, { color: colors.success }]}>₹{totalPrice.toFixed(2)}</Text>
           </View>
         </View>
 
+        <Text style={styles.sectionLabel}>Payment Selection</Text>
         <View style={styles.paymentToggle}>
           <TouchableOpacity
             style={[styles.paymentButton, paymentMethod === 'UPI' && styles.paymentButtonActive]}
             onPress={() => setPaymentMethod('UPI')}
           >
             <Text style={[styles.paymentLabel, paymentMethod === 'UPI' && styles.paymentLabelActive]}>
-              UPI
+              UPI Pay
             </Text>
-            <Text style={styles.paymentDescription}>Instant payment via UPI apps</Text>
+            <Text style={[styles.paymentDescription, paymentMethod === 'UPI' && styles.paymentDescriptionActive]}>
+              Instant secure digital checkout
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.paymentButton, paymentMethod === 'COD' && styles.paymentButtonActive]}
             onPress={() => setPaymentMethod('COD')}
           >
             <Text style={[styles.paymentLabel, paymentMethod === 'COD' && styles.paymentLabelActive]}>
-              COD
+              COD Pay
             </Text>
-            <Text style={styles.paymentDescription}>Pay the partner after service</Text>
+            <Text style={[styles.paymentDescription, paymentMethod === 'COD' && styles.paymentDescriptionActive]}>
+              Cash/UPI after job completes
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -308,17 +445,17 @@ export default function BookingScreen({ route, navigation }) {
             style={styles.input}
             value={upiId}
             onChangeText={setUpiId}
-            placeholder="UPI ID (example@okhdfcbank)"
+            placeholder="Enter UPI VPA ID (e.g. name@upi)"
             placeholderTextColor={colors.textMuted}
           />
         )}
 
         <View style={styles.stepActions}>
-          <TouchableOpacity style={styles.secondaryButton} onPress={() => setStep(2)}>
+          <TouchableOpacity style={styles.secondaryButton} onPress={handleBack}>
             <Text style={styles.secondaryText}>Back</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.actionButton} onPress={handleSubmit} disabled={isSubmitting}>
-            <Text style={styles.actionText}>{isSubmitting ? 'Booking...' : 'Confirm Booking'}</Text>
+            <Text style={styles.actionText}>{isSubmitting ? 'Booking...' : 'Confirm Checkout'}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -326,158 +463,402 @@ export default function BookingScreen({ route, navigation }) {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { paddingTop: insets.top }]}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 40 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <Text style={styles.backText}>← Back</Text>
-        </TouchableOpacity>
+        <View style={styles.headerRow}>
+          <TouchableOpacity onPress={handleBack} style={styles.backButton} activeOpacity={0.8}>
+            <MaterialCommunityIcons name="chevron-left" size={26} color={colors.textPrimary} style={{ marginLeft: -6 }} />
+            <Text style={styles.backText}>Back</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.exitButton} activeOpacity={0.8}>
+            <Text style={styles.exitText}>Exit</Text>
+          </TouchableOpacity>
+        </View>
         <Text style={styles.title}>Book {categoryName || 'Service'}</Text>
-        <Text style={styles.subtitle}>Complete the service request in three simple steps.</Text>
+        <Text style={styles.subtitle}>Complete doorstep service booking request.</Text>
 
-        <View style={styles.stepIndicatorRow}>
-          {[1, 2, 3].map((value) => (
-            <View
-              key={value}
-              style={[styles.stepIndicator, step >= value && styles.stepIndicatorActive]}
-            >
-              <Text
-                style={[styles.stepIndicatorText, step >= value && styles.stepIndicatorTextActive]}
+        {/* Stepper Timeline indicators */}
+        <View style={styles.stepperContainer}>
+          {[1, 2, 3].map((val) => (
+            <View key={val} style={styles.stepRow}>
+              <View
+                style={[styles.stepDot, step >= val && styles.stepDotActive]}
               >
-                {value}
-              </Text>
+                <Text style={[styles.stepDotText, step >= val && styles.stepDotTextActive]}>{val}</Text>
+              </View>
+              {val < 3 && <View style={[styles.stepLine, step > val && styles.stepLineActive]} />}
             </View>
           ))}
         </View>
 
         {renderStepContent()}
       </ScrollView>
+
+      {/* Date Picker Sheet / Bottom Tray */}
+      <Modal
+        visible={showDatePickerTray}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowDatePickerTray(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.modalBackgroundDismiss}
+            activeOpacity={1}
+            onPress={() => setShowDatePickerTray(false)}
+          />
+          <View style={styles.modalTray}>
+            {/* Modal Header */}
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Select Appointment Date</Text>
+              <TouchableOpacity onPress={() => setShowDatePickerTray(false)} style={styles.modalCloseBtn}>
+                <MaterialCommunityIcons name="close" size={20} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Month Navigator */}
+            <View style={styles.monthSelectorRow}>
+              <TouchableOpacity onPress={handlePrevMonth} style={styles.monthNavBtn} activeOpacity={0.7}>
+                <MaterialCommunityIcons name="chevron-left" size={24} color={colors.textPrimary} />
+              </TouchableOpacity>
+              <Text style={styles.monthLabel}>
+                {MONTH_NAMES[selectedMonth]} {selectedYear}
+              </Text>
+              <TouchableOpacity onPress={handleNextMonth} style={styles.monthNavBtn} activeOpacity={0.7}>
+                <MaterialCommunityIcons name="chevron-right" size={24} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Weekdays Row */}
+            <View style={styles.weekdaysRow}>
+              {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => (
+                <Text key={day} style={styles.weekdayLabel}>{day}</Text>
+              ))}
+            </View>
+
+            {/* Days Grid */}
+            <View style={styles.daysGrid}>
+              {renderCalendarDays()}
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const getStyles = (colors, isDark) =>
+const getStyles = (colors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     content: { padding: SIZES.padding, paddingTop: 16 },
-    backButton: { marginBottom: 12 },
-    backText: { color: colors.accentDark, fontWeight: '700' },
-    title: { fontSize: 28, fontWeight: '700', color: colors.textPrimary, marginBottom: 6 },
-    subtitle: { color: colors.textSecondary, marginBottom: 18 },
-    sectionLabel: { fontSize: 16, fontWeight: '700', color: colors.textPrimary, marginBottom: 14 },
+    backButton: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+    backText: { color: colors.textPrimary, fontWeight: '700', fontSize: 15 },
+    headerRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 16,
+      width: '100%',
+    },
+    exitButton: {
+      paddingVertical: 6,
+      paddingHorizontal: 12,
+      borderRadius: 10,
+      backgroundColor: 'transparent',
+    },
+    exitText: {
+      color: colors.textSecondary,
+      fontWeight: '700',
+      fontSize: 14,
+    },
+    title: { fontSize: 28, fontWeight: '800', color: colors.textPrimary, marginBottom: 6 },
+    subtitle: { color: colors.textSecondary, marginBottom: 20 },
+    sectionLabel: { fontSize: 15, fontWeight: '800', color: colors.textPrimary, marginBottom: 14, textTransform: 'uppercase', letterSpacing: 0.5 },
     fieldHint: { color: colors.textSecondary, fontSize: 13, marginBottom: 8, fontWeight: '600' },
     input: {
-      backgroundColor: colors.card,
-      borderRadius: SIZES.radius,
-      borderWidth: 1,
-      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 16,
       color: colors.textPrimary,
-      padding: 14,
-      marginBottom: 14,
+      padding: 16,
+      marginBottom: 16,
+      fontSize: 14,
     },
     locationButton: {
-      alignSelf: 'flex-start',
-      backgroundColor: colors.surface,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: colors.primary === '#F5F1E8' ? 'rgba(245, 241, 232, 0.08)' : 'rgba(216, 198, 176, 0.15)',
       paddingHorizontal: 14,
       paddingVertical: 10,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
-      marginBottom: 14,
+      borderRadius: 12,
+      marginBottom: 16,
+      alignSelf: 'flex-start',
     },
-    locationButtonText: { color: colors.primary, fontWeight: '600', fontSize: 13 },
-    buttonGrid: { flexDirection: 'column', gap: 8, marginBottom: 16 },
+    locationButtonText: { color: colors.primary, fontWeight: '700', fontSize: 13 },
+    buttonGrid: { flexDirection: 'column', gap: 10, marginBottom: 20 },
     optionButton: {
       backgroundColor: colors.surface,
-      padding: 14,
-      borderRadius: SIZES.radius,
-      borderWidth: 1,
-      borderColor: colors.border,
-      marginBottom: 4,
-    },
-    optionButtonActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-    optionLabel: { color: colors.textPrimary },
-    optionLabelActive: { color: colors.background },
-    areaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-    areaChip: {
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      borderRadius: 8,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    areaChipActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-    areaChipText: { color: colors.textSecondary, fontSize: 11 },
-    areaChipTextActive: { color: colors.background },
-    actionButton: {
-      backgroundColor: colors.accent,
       padding: 16,
-      borderRadius: SIZES.radius,
+      borderRadius: 16,
+    },
+    optionButtonActive: { backgroundColor: colors.primary },
+    optionLabel: { color: colors.textPrimary, fontWeight: '700', fontSize: 14 },
+    optionLabelActive: { color: colors.accentDark },
+    areaGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 },
+    areaChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+    },
+    areaChipActive: { backgroundColor: colors.primary },
+    areaChipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
+    areaChipTextActive: { color: colors.accentDark },
+    actionButton: {
+      backgroundColor: colors.success, // Luxury green!
+      padding: 16,
+      borderRadius: 18,
       alignItems: 'center',
-      flex: 1,
+      flex: 2.5, // Larger size!
       ...SHADOW,
     },
-    actionText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+    actionText: { color: colors.accentDark, fontWeight: '800', fontSize: 16 },
     secondaryButton: {
-      backgroundColor: colors.surface,
-      padding: 14,
-      borderRadius: SIZES.radius,
+      backgroundColor: 'transparent',
+      padding: 16,
+      borderRadius: 18,
       alignItems: 'center',
       borderWidth: 1,
-      borderColor: colors.border,
-      flex: 1,
+      borderColor: 'rgba(239, 68, 68, 0.15)', // Subtle red border
+      flex: 1, // Smaller size!
       marginRight: 12,
     },
-    secondaryText: { color: colors.textPrimary, fontWeight: '700' },
-    stepActions: { flexDirection: 'row', marginTop: 16 },
+    secondaryText: { color: colors.error, fontWeight: '800' }, // Red text
+    stepActions: { flexDirection: 'row', marginTop: 20 },
     summaryCard: {
       backgroundColor: colors.card,
-      borderRadius: SIZES.radius,
+      borderRadius: 0,
       padding: 18,
+      marginBottom: 20,
+      gap: 12,
       borderWidth: 1,
       borderColor: colors.border,
-      marginBottom: 18,
+    },
+    summaryRow: {
+      gap: 4,
     },
     summaryLabel: {
       color: colors.textSecondary,
-      marginBottom: 4,
-      fontSize: 12,
-      textTransform: 'uppercase',
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.5,
     },
-    summaryValue: { color: colors.textPrimary, fontSize: 16, marginBottom: 12, fontWeight: '600' },
+    summaryValue: { color: colors.textPrimary, fontSize: 15, fontWeight: '700' },
+    invoiceDivider: {
+      height: 1,
+      backgroundColor: colors.border,
+      marginVertical: 12,
+    },
     invoiceRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
     invoiceLabel: { color: colors.textSecondary, fontSize: 13 },
-    invoiceValue: { color: colors.textPrimary, fontWeight: '600' },
-    invoiceTotal: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10, marginTop: 6 },
-    invoiceTotalLabel: { color: colors.textPrimary, fontWeight: '700', fontSize: 16 },
-    invoiceTotalValue: { color: colors.accent, fontWeight: '700', fontSize: 16 },
-    paymentToggle: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 16, gap: 10 },
+    invoiceValue: { color: colors.textPrimary, fontWeight: '700' },
+    invoiceTotal: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12, marginTop: 4 },
+    invoiceTotalLabel: { color: colors.textPrimary, fontWeight: '800', fontSize: 15 },
+    invoiceTotalValue: { color: colors.textPrimary, fontWeight: '900', fontSize: 16 },
+ 
+    paymentToggle: { flexDirection: 'row', gap: 10, marginBottom: 16 },
     paymentButton: {
       flex: 1,
       backgroundColor: colors.surface,
-      borderRadius: SIZES.radius,
-      padding: 14,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    paymentButtonActive: { borderColor: colors.accent, backgroundColor: isDark ? '#2e251a' : '#fff8ed' },
-    paymentLabel: { fontWeight: '700', marginBottom: 6, color: colors.textPrimary },
-    paymentLabelActive: { color: colors.accent },
-    paymentDescription: { color: colors.textSecondary, fontSize: 12 },
-    stepIndicatorRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 },
-    stepIndicator: {
-      width: 38,
-      height: 38,
       borderRadius: 20,
-      backgroundColor: colors.surface,
+      padding: 14,
+      gap: 4,
+      ...SHADOW,
+    },
+    paymentButtonActive: {
+      backgroundColor: colors.primary,
+    },
+    paymentLabel: {
+      fontWeight: '800',
+      fontSize: 14,
+      color: colors.textSecondary,
+    },
+    paymentLabelActive: {
+      color: colors.accentDark,
+    },
+    paymentDescription: {
+      color: colors.textSecondary,
+      fontSize: 11,
+      lineHeight: 14,
+      marginTop: 2,
+    },
+    paymentDescriptionActive: {
+      color: colors.accentDark,
+      opacity: 0.7,
+    },
+ 
+    stepperContainer: {
+      flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
+      marginBottom: 24,
+      width: '100%',
     },
-    stepIndicatorActive: { backgroundColor: colors.primary },
-    stepIndicatorText: { color: colors.textSecondary, fontWeight: '700' },
-    stepIndicatorTextActive: { color: colors.background },
+    stepRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    stepDot: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    stepDotActive: {
+      backgroundColor: colors.primary,
+    },
+    stepDotText: {
+      color: colors.textSecondary,
+      fontWeight: '800',
+      fontSize: 13,
+    },
+    stepDotTextActive: {
+      color: colors.accentDark,
+    },
+    stepLine: {
+      width: 80,
+      height: 1.5,
+      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+      marginHorizontal: 8,
+    },
+    stepLineActive: {
+      backgroundColor: colors.primary,
+    },
+    dateSelectorButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: colors.surface,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 16,
+    },
+    dateSelectorText: {
+      flex: 1,
+      color: colors.textPrimary,
+      fontSize: 14,
+      fontWeight: '600',
+      marginLeft: 12,
+    },
+    dateSelectorPlaceholder: {
+      color: colors.textMuted,
+      fontWeight: '400',
+    },
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.5)',
+      justifyContent: 'flex-end',
+    },
+    modalBackgroundDismiss: {
+      flex: 1,
+    },
+    modalTray: {
+      backgroundColor: colors.card,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      padding: 24,
+      paddingBottom: 32,
+    },
+    modalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 20,
+    },
+    modalTitle: {
+      fontSize: 18,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    modalCloseBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 16,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    monthSelectorRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 16,
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      padding: 4,
+    },
+    monthLabel: {
+      fontSize: 15,
+      fontWeight: '800',
+      color: colors.textPrimary,
+    },
+    monthNavBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 8,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    weekdaysRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 8,
+    },
+    weekdayLabel: {
+      width: '14.28%',
+      textAlign: 'center',
+      color: colors.textSecondary,
+      fontWeight: '700',
+      fontSize: 12,
+    },
+    daysGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+    },
+    dayCell: {
+      width: '14.28%',
+      aspectRatio: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      borderRadius: 10,
+      marginVertical: 2,
+    },
+    dayCellEmpty: {
+      width: '14.28%',
+      aspectRatio: 1,
+    },
+    dayCellSelected: {
+      backgroundColor: colors.primary,
+    },
+    dayCellDisabled: {
+      opacity: 0.2,
+    },
+    dayCellText: {
+      color: colors.textPrimary,
+      fontWeight: '700',
+      fontSize: 13,
+    },
+    dayCellTextSelected: {
+      color: colors.accentDark,
+      fontWeight: '800',
+    },
+    dayCellTextDisabled: {
+      color: colors.textSecondary,
+    },
   });

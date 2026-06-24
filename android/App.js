@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator } from '@react-navigation/stack';
@@ -8,7 +8,7 @@ import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as ImagePicker from 'expo-image-picker';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import useAuthStore from './src/stores/authStore';
 import useBookingStore from './src/stores/bookingStore';
@@ -24,10 +24,19 @@ import LoginScreen from './src/screens/LoginScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
 import ServicesScreen from './src/screens/ServicesScreen';
 import BookingScreen from './src/screens/BookingScreen';
+import TrackingScreen from './src/screens/TrackingScreen';
+import ChatScreen from './src/screens/ChatScreen';
 import PartnerDashboardScreen from './src/screens/partner/PartnerDashboardScreen';
 import PartnerEarningsScreen from './src/screens/partner/PartnerEarningsScreen';
 import PartnerProfileScreen from './src/screens/partner/PartnerProfileScreen';
+import SavedAddressesScreen from './src/screens/SavedAddressesScreen';
+import PaymentMethodsScreen from './src/screens/PaymentMethodsScreen';
+import NotificationsScreen from './src/screens/NotificationsScreen';
+import SupportScreen from './src/screens/SupportScreen';
+import ReferralsScreen from './src/screens/ReferralsScreen';
+import ThemeScreen from './src/screens/ThemeScreen';
 import { useTheme } from './src/theme';
+import GlobalNotificationManager from './src/components/GlobalNotificationManager';
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
@@ -42,27 +51,47 @@ Notifications.setNotificationHandler({
 
 function CustomerTabs() {
   const { colors, isDark } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarActiveTintColor: isDark ? '#ffffff' : '#000000',
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.border },
+        tabBarActiveTintColor: colors.textPrimary,
+        tabBarInactiveTintColor: colors.textSecondary,
+        tabBarStyle: {
+          position: 'absolute',
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 64 + insets.bottom,
+          backgroundColor: colors.surface,
+          borderTopWidth: 1,
+          borderTopColor: colors.border,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
+          paddingBottom: insets.bottom + 8,
+          paddingTop: 12,
+          elevation: 25,
+          zIndex: 9999,
+          shadowColor: isDark ? '#000000' : 'rgba(0, 0, 0, 0.08)',
+          shadowOffset: { width: 0, height: -6 },
+          shadowOpacity: isDark ? 0.3 : 0.08,
+          shadowRadius: 12,
+        },
         tabBarIcon: ({ color, size }) => {
           let iconName;
-          if (route.name === 'Home') iconName = 'home-city';
-          else if (route.name === 'Services') iconName = 'format-list-bulleted';
-          else if (route.name === 'MyBookings') iconName = 'calendar-check';
-          else if (route.name === 'Settings') iconName = 'cog-outline';
-          return <MaterialCommunityIcons name={iconName} size={size} color={color} />;
+          if (route.name === 'Home') iconName = 'home-variant';
+          else if (route.name === 'Explore') iconName = 'compass';
+          else if (route.name === 'Bookings') iconName = 'calendar-blank';
+          else if (route.name === 'Profile') iconName = 'account-circle';
+          return <MaterialCommunityIcons name={iconName} size={size + 2} color={color} />;
         },
       })}
     >
       <Tab.Screen name="Home" component={HomeScreen} />
-      <Tab.Screen name="Services" component={ServicesScreen} />
-      <Tab.Screen name="MyBookings" component={BookingsScreen} options={{ title: 'My Bookings' }} />
-      <Tab.Screen name="Settings" component={SettingsScreen} />
+      <Tab.Screen name="Explore" component={ServicesScreen} />
+      <Tab.Screen name="Bookings" component={BookingsScreen} />
+      <Tab.Screen name="Profile" component={SettingsScreen} />
     </Tab.Navigator>
   );
 }
@@ -107,6 +136,14 @@ function CustomerStack() {
       <Stack.Screen name="CustomerTabs" component={CustomerTabs} />
       <Stack.Screen name="Booking" component={BookingScreen} />
       <Stack.Screen name="ProfileDetails" component={ProfileDetailsScreen} />
+      <Stack.Screen name="Tracking" component={TrackingScreen} />
+      <Stack.Screen name="Chat" component={ChatScreen} />
+      <Stack.Screen name="SavedAddresses" component={SavedAddressesScreen} />
+      <Stack.Screen name="PaymentMethods" component={PaymentMethodsScreen} />
+      <Stack.Screen name="Notifications" component={NotificationsScreen} />
+      <Stack.Screen name="Support" component={SupportScreen} />
+      <Stack.Screen name="Referrals" component={ReferralsScreen} />
+      <Stack.Screen name="Theme" component={ThemeScreen} />
     </Stack.Navigator>
   );
 }
@@ -125,7 +162,6 @@ export default function App() {
   const restoreSession = useAuthStore((s) => s.restoreSession);
   const initTheme = useThemeStore((s) => s.initTheme);
   const { colors, isDark } = useTheme();
-  const [permissionsReady, setPermissionsReady] = useState(false);
 
   useEffect(() => {
     initTheme();
@@ -133,40 +169,10 @@ export default function App() {
   }, [initTheme, restoreSession]);
 
   useEffect(() => {
-    const requestWithTimeout = (promise, ms) =>
-      Promise.race([
-        promise,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('permission_timeout')), ms),
-        ),
-      ]);
-
-    (async () => {
-      try {
-        try {
-          await requestWithTimeout(Location.requestForegroundPermissionsAsync(), 7000);
-        } catch (e) {
-          console.log('Foreground location permission:', e?.message);
-        }
-        try {
-          await requestWithTimeout(Location.requestBackgroundPermissionsAsync(), 7000);
-        } catch (e) {
-          console.log('Background location permission:', e?.message);
-        }
-        try {
-          await requestWithTimeout(Notifications.requestPermissionsAsync(), 7000);
-        } catch (e) {
-          console.log('Notification permission:', e?.message);
-        }
-        try {
-          await requestWithTimeout(ImagePicker.requestMediaLibraryPermissionsAsync(), 7000);
-        } catch (e) {
-          console.log('Media library permission:', e?.message);
-        }
-      } finally {
-        setPermissionsReady(true);
-      }
-    })();
+    // Request notification permission asynchronously in the background so it does not block app startup
+    Notifications.requestPermissionsAsync().catch((err) => {
+      console.log('Background notification request error:', err);
+    });
   }, []);
 
   useEffect(() => {
@@ -178,7 +184,7 @@ export default function App() {
     }
   }, [user]);
 
-  if (isRestoring || !permissionsReady) {
+  if (isRestoring) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
         <ActivityIndicator size="large" color={colors.accent} />
@@ -216,6 +222,7 @@ export default function App() {
         </Stack.Navigator>
       </NavigationContainer>
       <StatusBar style={isDark ? 'light' : 'dark'} />
+      <GlobalNotificationManager />
     </SafeAreaProvider>
   );
 }

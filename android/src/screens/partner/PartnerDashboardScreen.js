@@ -18,11 +18,13 @@ import useAuthStore from '../../stores/authStore';
 import usePartnerStore from '../../stores/partnerStore';
 import { formatStatus, computePartnerActiveJobs } from '../../utils/bookings';
 import { useTheme, SIZES, SHADOW } from '../../theme';
+import { useNotificationStore } from '../../stores/notificationStore';
 
 export default function PartnerDashboardScreen() {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const styles = getStyles(colors, isDark);
+  const showToast = useNotificationStore((s) => s.showToast);
 
   const user = useAuthStore((s) => s.user);
   const refreshUser = useAuthStore((s) => s.refreshUser);
@@ -70,9 +72,10 @@ export default function PartnerDashboardScreen() {
     try {
       await updateAvailability(value);
       await refreshUser();
+      showToast('success', 'Status Updated', `You are now ${value ? 'Online' : 'Offline'}`);
     } catch (e) {
       setAvailable(!value);
-      Alert.alert('Error', 'Failed to update availability status.');
+      showToast('error', 'Update Failed', 'Failed to update availability status.');
     }
   };
 
@@ -90,7 +93,7 @@ export default function PartnerDashboardScreen() {
     if (job.status === 'on_the_way') {
       const otp = otpInputs[job.id];
       if (!otp || otp.length !== 6) {
-        Alert.alert('OTP required', 'Please enter the 6-digit customer OTP.');
+        showToast('warning', 'OTP Required', 'Please enter the 6-digit customer OTP.');
         return;
       }
       await progressJob(job.id, job.status, otp);

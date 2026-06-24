@@ -14,15 +14,19 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import useAuthStore from '../stores/authStore';
 import useServiceStore from '../stores/serviceStore';
 import { getErrorMessage } from '../api/client';
-import { COLORS, SIZES, SHADOW } from '../theme';
+import { useTheme, SIZES, SHADOW } from '../theme';
+import { useNotificationStore } from '../stores/notificationStore';
 
 export default function RegisterScreen({ navigation }) {
   const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const styles = getStyles(colors);
   const register = useAuthStore((s) => s.register);
   const isLoading = useAuthStore((s) => s.isLoading);
   const services = useServiceStore((s) => s.services);
   const fetchServices = useServiceStore((s) => s.fetchServices);
   const servicesLoading = useServiceStore((s) => s.isLoading);
+  const showToast = useNotificationStore((s) => s.showToast);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -48,7 +52,7 @@ export default function RegisterScreen({ navigation }) {
 
   const handleRegister = async () => {
     if (!name || !email || !password || !phone || !address) {
-      Alert.alert('Missing details', 'Please fill in all required fields.');
+      showToast('warning', 'Missing Details', 'Please fill in all required fields.');
       return;
     }
 
@@ -56,7 +60,7 @@ export default function RegisterScreen({ navigation }) {
 
     if (role === 'partner') {
       if (!serviceCategory || !hourlyRate || !aadhar || !pan) {
-        Alert.alert('Missing partner info', 'Please complete all partner fields.');
+        showToast('warning', 'Missing Info', 'Please complete all partner fields.');
         return;
       }
       payload.service_category = serviceCategory;
@@ -67,8 +71,9 @@ export default function RegisterScreen({ navigation }) {
 
     try {
       await register(payload);
+      showToast('success', 'Account Created', 'Your registration was completed successfully.');
     } catch (error) {
-      Alert.alert('Registration Error', getErrorMessage(error, 'Registration failed'));
+      showToast('error', 'Registration Error', getErrorMessage(error, 'Registration failed'));
     }
   };
 
@@ -86,11 +91,11 @@ export default function RegisterScreen({ navigation }) {
 
         <View style={styles.formGroup}>
           <Text style={styles.label}>Full Name</Text>
-          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={COLORS.textMuted} />
+          <TextInput style={styles.input} value={name} onChangeText={setName} placeholder="Name" placeholderTextColor={colors.textMuted} />
         </View>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Email</Text>
-          <TextInput style={styles.input} value={email} onChangeText={setEmail} placeholder="hello@purakam.in" keyboardType="email-address" autoCapitalize="none" placeholderTextColor={COLORS.textMuted} />
+          <TextInput style={styles.input} value={email} onChangeText={setEmail} placeholder="hello@purakam.in" keyboardType="email-address" autoCapitalize="none" placeholderTextColor={colors.textMuted} />
         </View>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Password</Text>
@@ -101,20 +106,20 @@ export default function RegisterScreen({ navigation }) {
               onChangeText={setPassword}
               placeholder="Password"
               secureTextEntry={!showPassword}
-              placeholderTextColor={COLORS.textMuted}
+              placeholderTextColor={colors.textMuted}
             />
             <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeButton}>
-              <MaterialCommunityIcons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={COLORS.textSecondary} />
+              <MaterialCommunityIcons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
         </View>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Phone</Text>
-          <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="+91 9999 0000 99" keyboardType="phone-pad" placeholderTextColor={COLORS.textMuted} />
+          <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="+91 9999 0000 99" keyboardType="phone-pad" placeholderTextColor={colors.textMuted} />
         </View>
         <View style={styles.formGroup}>
           <Text style={styles.label}>Address (Mumbai / Thane / Navi Mumbai)</Text>
-          <TextInput style={[styles.input, { height: 100 }]} value={address} onChangeText={setAddress} placeholder="Full doorstep address" multiline placeholderTextColor={COLORS.textMuted} />
+          <TextInput style={[styles.input, { height: 100 }]} value={address} onChangeText={setAddress} placeholder="Full doorstep address" multiline placeholderTextColor={colors.textMuted} />
         </View>
 
         <View style={styles.switchRow}>
@@ -131,7 +136,7 @@ export default function RegisterScreen({ navigation }) {
             <View style={styles.formGroup}>
               <Text style={styles.label}>Service Category</Text>
               {servicesLoading ? (
-                <ActivityIndicator color={COLORS.accent} />
+                <ActivityIndicator color={colors.accent} />
               ) : services.length === 0 ? (
                 <Text style={styles.hintText}>No categories available. Check your connection.</Text>
               ) : (
@@ -152,15 +157,15 @@ export default function RegisterScreen({ navigation }) {
             </View>
             <View style={styles.formGroup}>
               <Text style={styles.label}>Hourly Rate (INR)</Text>
-              <TextInput style={styles.input} value={hourlyRate} onChangeText={setHourlyRate} keyboardType="numeric" placeholder="499" placeholderTextColor={COLORS.textMuted} />
+              <TextInput style={styles.input} value={hourlyRate} onChangeText={setHourlyRate} keyboardType="numeric" placeholder="499" placeholderTextColor={colors.textMuted} />
             </View>
             <View style={styles.formGroup}>
               <Text style={styles.label}>Aadhar Card (12 digits)</Text>
-              <TextInput style={styles.input} value={aadhar} onChangeText={setAadhar} placeholder="123456789012" keyboardType="numeric" maxLength={12} placeholderTextColor={COLORS.textMuted} />
+              <TextInput style={styles.input} value={aadhar} onChangeText={setAadhar} placeholder="123456789012" keyboardType="numeric" maxLength={12} placeholderTextColor={colors.textMuted} />
             </View>
             <View style={styles.formGroup}>
               <Text style={styles.label}>PAN Card</Text>
-              <TextInput style={styles.input} value={pan} onChangeText={setPan} placeholder="ABCDE1234F" autoCapitalize="characters" maxLength={10} placeholderTextColor={COLORS.textMuted} />
+              <TextInput style={styles.input} value={pan} onChangeText={setPan} placeholder="ABCDE1234F" autoCapitalize="characters" maxLength={10} placeholderTextColor={colors.textMuted} />
             </View>
           </View>
         )}
@@ -180,75 +185,66 @@ export default function RegisterScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.background },
-  content: { paddingHorizontal: SIZES.padding + 10, paddingTop: 24 },
-  title: { fontSize: 30, fontWeight: '700', color: COLORS.textPrimary, marginBottom: 8 },
-  subtitle: { fontSize: 16, color: COLORS.textSecondary, marginBottom: 24 },
-  formGroup: { marginBottom: 16 },
-  label: { fontSize: 14, color: COLORS.textSecondary, marginBottom: 8, fontWeight: '600' },
-  input: {
-    backgroundColor: COLORS.card,
-    borderRadius: SIZES.radius,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    color: COLORS.textPrimary,
-  },
-  passwordContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: SIZES.radius,
-    backgroundColor: COLORS.surface,
-  },
-  passwordInput: { flex: 1, borderWidth: 0, marginBottom: 0, padding: 14 },
-  eyeButton: { paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center', height: '100%' },
-  switchRow: {
-    flexDirection: 'row',
-    marginBottom: 24,
-    borderRadius: SIZES.radius,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    backgroundColor: COLORS.surface,
-  },
-  switchButton: { flex: 1, padding: 14, alignItems: 'center' },
-  switchButtonActive: { backgroundColor: COLORS.primary },
-  switchText: { fontWeight: '600', color: COLORS.textSecondary },
-  switchTextActive: { color: COLORS.background },
-  button: {
-    marginTop: 8,
-    backgroundColor: COLORS.primary,
-    padding: 16,
-    borderRadius: SIZES.radius,
-    alignItems: 'center',
-    ...SHADOW,
-  },
-  buttonText: { color: '#fff', fontWeight: '700', fontSize: 16 },
-  footerTextRow: { marginTop: 22, flexDirection: 'row', justifyContent: 'center' },
-  footerText: { color: COLORS.textSecondary },
-  footerLink: { color: COLORS.primary, fontWeight: '700' },
-  partnerSection: {
-    marginBottom: 16,
-    padding: 16,
-    backgroundColor: COLORS.surface,
-    borderRadius: SIZES.radius,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  categoryChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: COLORS.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  categoryChipActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  categoryChipText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
-  categoryChipTextActive: { color: COLORS.background },
-  hintText: { color: COLORS.textMuted, fontStyle: 'italic' },
-});
+const getStyles = (colors) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { paddingHorizontal: SIZES.padding + 10, paddingTop: 24 },
+    title: { fontSize: 30, fontWeight: '700', color: colors.textPrimary, marginBottom: 8 },
+    subtitle: { fontSize: 16, color: colors.textSecondary, marginBottom: 24 },
+    formGroup: { marginBottom: 16 },
+    label: { fontSize: 14, color: colors.textSecondary, marginBottom: 8, fontWeight: '600' },
+    input: {
+      backgroundColor: colors.surface,
+      borderRadius: SIZES.radius,
+      padding: 14,
+      color: colors.textPrimary,
+    },
+    passwordContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      borderRadius: SIZES.radius,
+      backgroundColor: colors.surface,
+    },
+    passwordInput: { flex: 1, borderWidth: 0, marginBottom: 0, padding: 14, color: colors.textPrimary, backgroundColor: 'transparent' },
+    eyeButton: { paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center'},
+    switchRow: {
+      flexDirection: 'row',
+      marginBottom: 24,
+      borderRadius: SIZES.radius,
+      overflow: 'hidden',
+      backgroundColor: colors.surface,
+    },
+    switchButton: { flex: 1, padding: 14, alignItems: 'center' },
+    switchButtonActive: { backgroundColor: colors.primary },
+    switchText: { fontWeight: '600', color: colors.textSecondary },
+    switchTextActive: { color: colors.accentDark },
+    button: {
+      marginTop: 8,
+      backgroundColor: colors.primary,
+      padding: 16,
+      borderRadius: SIZES.radius,
+      alignItems: 'center',
+      ...SHADOW,
+    },
+    buttonText: { color: colors.accentDark, fontWeight: '700', fontSize: 16 },
+    footerTextRow: { marginTop: 22, flexDirection: 'row', justifyContent: 'center' },
+    footerText: { color: colors.textSecondary },
+    footerLink: { color: colors.primary, fontWeight: '700' },
+    partnerSection: {
+      marginBottom: 16,
+      padding: 16,
+      backgroundColor: colors.surface,
+      borderRadius: SIZES.radius,
+    },
+    categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    categoryChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 8,
+      backgroundColor: colors.card,
+    },
+    categoryChipActive: { backgroundColor: colors.primary },
+    categoryChipText: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
+    categoryChipTextActive: { color: colors.accentDark },
+    hintText: { color: colors.textMuted, fontStyle: 'italic' },
+  });

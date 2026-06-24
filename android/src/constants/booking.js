@@ -7,15 +7,10 @@ export const TIME_SLOTS = [
 ];
 
 export const AREA_OPTIONS = [
-  'Colaba & South Mumbai',
-  'Dadar & Central Mumbai',
-  'Bandra & Western Suburbs',
-  'Andheri & Western Suburbs',
-  'Borivali & Northern Suburbs',
-  'Ghatkopar & Eastern Suburbs',
-  'Powai & East Mumbai',
+  'Mumbai Suburban',
   'Thane',
   'Navi Mumbai',
+  'Mumbai Urban',
 ];
 
 export const PLATFORM_FEE = 49;
